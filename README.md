@@ -152,6 +152,15 @@ const ADS_CONFIG = {
 자세한 절차와 심사 체크리스트는 `ADSENSE_SETUP.md`를 보세요.
 값을 채우기 전에는 점선 “광고 영역” 미리보기 박스가 표시됩니다(실서비스에서는 값만 채우면 실제 광고로 교체).
 
+### 4-5. 쿠팡파트너스 배너
+
+`web-report/app.js` 맨 위 `COUPANG_CONFIG` 한 곳에서 제어합니다. 배너 카드는 **결과 영역 하단**과 **우측 사이드바** 두 곳에 표시됩니다.
+
+- `linkUrl` — 파트너스 짧은 링크(`https://link.coupang.com/a/…`)로 교체 (현재 `YOUR_PARTNERS_ID` 자리표시자)
+- `iframeUrl` — 다이나믹 배너 주소를 넣으면 반응형 iframe으로, 비우면 추천 카드로 표시
+- `disclosureText` — 쿠팡파트너스 필수 대가성 문구. 카드에 항상 노출되며 지우면 안 됩니다.
+- `enabled: false` 로 두면 두 위치 모두 숨김
+
 ---
 
 ## 5. 개발·검증 도구 (`tools/`)
@@ -159,7 +168,7 @@ const ADS_CONFIG = {
 이 환경에는 Node.js가 없어 `node --check` 대신 **esprima 파서 + quickjs 엔진**으로 모든 JS를 검사합니다.
 
 ```bash
-# 전체 검사 + 테스트 (122개 항목)
+# 전체 검사 + 테스트 (154개 항목)
 python3 tools/run_tests.py
 
 # 구문만 빠르게 검사 (node --check 대체)

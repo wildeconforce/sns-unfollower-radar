@@ -323,6 +323,47 @@ details p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 .footer-links a { font-size: 13px; color: var(--muted); }
 .copyright { font-size: 12px; color: var(--muted-2); padding: 12px 20px 28px; }
 
+/* ---------------------------------------------------------------- coupang */
+.coupang-slot { margin: 26px 0 4px; }
+.side-col .coupang-slot { margin: 0; }
+.coupang-card {
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 16px 16px 13px;
+  background: linear-gradient(180deg, #fffafa, #ffffff 60%);
+  border: 1px solid var(--line);
+  border-left: 3px solid #e52528;
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.coupang-badge {
+  align-self: flex-start;
+  padding: 2px 9px; border-radius: 999px;
+  background: #fff1f2; border: 1px solid #fecdd3;
+  color: #b91c1c; font-size: 11px; font-weight: 700; letter-spacing: -.1px;
+}
+.coupang-title { font-size: 15px; font-weight: 700; margin: 0; line-height: 1.35; }
+.coupang-sub { font-size: 12.5px; line-height: 1.55; color: var(--muted); margin: 0; }
+.coupang-frame {
+  display: block; width: 100%; height: 200px;
+  border: 0; border-radius: 10px; background: var(--bg-soft);
+}
+.coupang-ph {
+  margin: 0; padding: 9px 11px;
+  border: 1px dashed var(--line-strong); border-radius: 9px;
+  background: var(--bg-soft); color: var(--muted-2);
+  font-size: 11.5px; line-height: 1.5;
+}
+.coupang-cta {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 9px 17px; border-radius: 9px;
+  background: #e52528; color: #fff;
+  font-size: 13.5px; font-weight: 700;
+  transition: background .16s ease;
+}
+.coupang-cta:hover { background: #c81e21; color: #fff; text-decoration: none; }
+.coupang-disclosure { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted-2); }
+
 /* ---------------------------------------------------------------- responsive */
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -345,6 +386,9 @@ details p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
   .table thead th, .table td { padding: 9px 10px; }
   .col-name, .table td.col-name { display: none; }
   .results-head h2 { font-size: 19px; }
+  .coupang-card { padding: 14px 14px 12px; }
+  .coupang-frame { height: 160px; }
+  .coupang-cta { align-self: stretch; text-align: center; }
   .footer-inner { padding: 22px 20px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -40,6 +40,11 @@ def section(title):
     print("\n=== %s ===" % title)
 
 
+COUPANG_DISCLOSURE = (
+    "이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
+)
+
+
 # ---------------------------------------------------------------------------
 # 공통 JS 준비
 # ---------------------------------------------------------------------------
@@ -343,6 +348,20 @@ def q(ctx, expr):
     return ctx.eval(expr)
 
 
+def app_ctx_with(app_src, hash_value=""):
+    """app.js 소스를 바꿔치기해 설정값(iframe/off)별 렌더링을 검증할 때 사용."""
+    ctx = new_ctx()
+    ctx.eval("var __DOM_TREE__ = %s;" % json.dumps(html_tree(), ensure_ascii=False))
+    ctx.eval("var __HASH__ = %s;" % json.dumps(hash_value))
+    eval_file(ctx, "tools/dom_shim.js")
+    for lib in ("web-report/lib/lz.js", "web-report/lib/compare.js", "web-report/lib/csv.js",
+                "web-report/lib/zip.js", "web-report/lib/parsers.js"):
+        eval_file(ctx, lib)
+    ctx.eval(app_src)
+    drain(ctx)
+    return ctx
+
+
 def test_app():
     section("4. 웹 리포트 app.js (DOM 셰임: 실제 index.html id/class)")
 
@@ -451,6 +470,71 @@ def test_app():
        q(ctx, "document.getElementById('resultTitle').textContent"))
     ok("Threads 배지", "Threads" in q(ctx, "document.getElementById('platformBadge').textContent"))
     ok("해시 안내 문구", "확장프로그램" in q(ctx, "document.getElementById('dzStatus').textContent"))
+
+
+def test_coupang():
+    section("9. 쿠팡파트너스 배너 슬롯 (기본 카드 · iframe · 끄기)")
+    app_src = open(os.path.join(ROOT, "web-report/app.js"), encoding="utf-8").read()
+    html = open(os.path.join(ROOT, "web-report/index.html"), encoding="utf-8").read()
+    css = open(os.path.join(ROOT, "web-report/styles.css"), encoding="utf-8").read()
+    setup = open(os.path.join(ROOT, "ADSENSE_SETUP.md"), encoding="utf-8").read()
+
+    # 정적 검사
+    ok("COUPANG_CONFIG 정의", "const COUPANG_CONFIG" in app_src)
+    for key in ("enabled", "iframeUrl", "linkUrl", "title", "subtitle", "ctaText", "disclosureText"):
+        ok("COUPANG_CONFIG.%s" % key, re.search(r"\b%s\s*:" % key, app_src) is not None)
+    ok("대가성 문구 원문 포함", COUPANG_DISCLOSURE in app_src)
+    ok("HTML 쿠팡 슬롯 2곳", html.count('class="coupang-slot') == 2, str(html.count('class="coupang-slot')))
+    ok("CSS 쿠팡 카드 스타일", ".coupang-card" in css and ".coupang-disclosure" in css)
+    ok("ADSENSE_SETUP 쿠팡 안내", "COUPANG_CONFIG" in setup and "iframeUrl" in setup)
+
+    # 9-1 기본(플레이스홀더 카드)
+    ctx = app_ctx()
+    ok("기본: 카드 강제 렌더(2곳)", q(ctx, "document.querySelectorAll('.coupang-card').length") == 2,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+    ok("기본: 결과 하단 슬롯 표시", q(ctx, "document.getElementById('coupangResult').hidden") is False)
+    ok("기본: 우측 사이드 슬롯 표시", q(ctx, "document.getElementById('coupangSide').hidden") is False)
+    ok("기본: 슬롯이 결과 영역 안",
+       str(q(ctx, "document.getElementById('coupangResult').parentNode.getAttribute('class')")).startswith("results"))
+    ok("기본: iframeUrl 비어 있으면 iframe 없음", q(ctx, "document.querySelectorAll('.coupang-frame').length") == 0)
+    ok("기본: 배지 문구", "쿠팡파트너스" in q(ctx, "document.querySelectorAll('.coupang-badge')[0].textContent"))
+    ok("기본: 제목·부제 표시",
+       bool(q(ctx, "document.querySelectorAll('.coupang-title')[0].textContent")) and
+       bool(q(ctx, "document.querySelectorAll('.coupang-sub')[0].textContent")))
+    ok("기본: CTA 주소(link.coupang.com)",
+       str(q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('href')")).startswith("https://link.coupang.com/a/"))
+    ok("기본: CTA 새 창 + sponsored",
+       q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('target')") == "_blank" and
+       "sponsored" in str(q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('rel')")))
+    ok("기본: 대가성 문구 2곳", q(ctx, "document.querySelectorAll('.coupang-disclosure').length") == 2)
+    ok("기본: 대가성 문구 원문 일치",
+       q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent") == COUPANG_DISCLOSURE,
+       str(q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent")))
+    ok("기본: 플레이스홀더 안내 표시", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 2 and
+       "COUPANG_CONFIG" in q(ctx, "document.querySelectorAll('.coupang-ph')[0].textContent"))
+
+    # 9-2 iframeUrl 설정 → 반응형 iframe
+    iframe_url = "https://ads-partners.coupang.com/widgets.html?id=1234&template=carousel&trackingCode=AF0000000"
+    iframe_src = re.sub(r"iframeUrl:\s*''", "iframeUrl: '%s'" % iframe_url, app_src, count=1)
+    ok("iframe 설정 치환 준비", iframe_src != app_src)
+    ctx = app_ctx_with(iframe_src)
+    ok("iframe 모드: iframe 2개", q(ctx, "document.querySelectorAll('.coupang-frame').length") == 2,
+       str(q(ctx, "document.querySelectorAll('.coupang-frame').length")))
+    got_src = str(q(ctx, "document.querySelectorAll('.coupang-frame')[0].getAttribute('src')"))
+    ok("iframe 모드: src 반영", got_src == iframe_url, got_src[:70])
+    ok("iframe 모드: 반응형(100% 폭)",
+       q(ctx, "document.querySelectorAll('.coupang-frame')[0].getAttribute('width')") == "100%")
+    ok("iframe 모드: 대가성 문구 유지", q(ctx, "document.querySelectorAll('.coupang-disclosure').length") == 2 and
+       q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent") == COUPANG_DISCLOSURE)
+    ok("iframe 모드: 미리보기 안내 없음", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 0)
+
+    # 9-3 enabled:false → 렌더 안 함
+    off_src = re.sub(r"enabled:\s*true", "enabled: false", app_src, count=1)
+    ctx = app_ctx_with(off_src)
+    ok("끄기: 슬롯 숨김", q(ctx, "document.getElementById('coupangResult').hidden") is True and
+       q(ctx, "document.getElementById('coupangSide').hidden") is True)
+    ok("끄기: 카드 미렌더", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
 
 
 # ---------------------------------------------------------------------------
@@ -672,6 +756,7 @@ def main():
     test_libraries()
     test_zip()
     test_app()
+    test_coupang()
     test_popup()
     test_background()
     test_popup_detection()

@@ -1,7 +1,7 @@
 # 애드센스 설정 가이드 — 뒷삭 레이더 웹 리포트
 
 이 문서는 `web-report/`를 실제 수익화 페이지로 바꾸는 절차입니다.
-**코드에서 고칠 곳은 `web-report/app.js`의 `ADS_CONFIG` 한 곳뿐입니다.**
+**코드에서 고칠 곳은 `web-report/app.js`의 `ADS_CONFIG`(애드센스)와 `COUPANG_CONFIG`(쿠팡파트너스) 두 곳뿐입니다.**
 
 ---
 
@@ -50,6 +50,18 @@ const ADS_CONFIG = {
 
 ---
 
+## 2-1. 쿠팡파트너스 배너 설정 (3줄)
+
+`web-report/app.js`의 `COUPANG_CONFIG` 값 세 개만 바꾸면 끝입니다.
+
+1. **`linkUrl`** — 쿠팡파트너스 대시보드 → 링크 생성기에서 만든 짧은 링크(`https://link.coupang.com/a/…`)로 교체 (버튼 주소)
+2. **`iframeUrl`** — 대시보드 → **다이나믹 배너**의 `https://ads-partners.coupang.com/widgets.html?…` 주소를 넣으면 카드 안에 iframe 배너가 뜨고, 비워 두면 추천 카드만 표시
+3. **`title` · `subtitle` · `ctaText`** — 노출할 상품 묶음에 맞게 수정 (`enabled: false` 면 결과 하단·우측 사이드 두 위치 모두 숨김)
+
+> `disclosureText`(“쿠팡 파트너스 활동의 일환으로…” 대가성 문구)는 **필수 표기**라 지우지 마세요. 배너 카드는 결과 영역 하단과 우측 사이드바 두 곳에 표시됩니다.
+
+---
+
 ## 3. 배치된 광고 위치
 
 | 위치 | data-slot | 형식 | 노출 |
@@ -57,6 +69,7 @@ const ADS_CONFIG = {
 | 헤더 아래 | `top` | 반응형(auto) | 모든 기기 |
 | 결과 카드 아래 | `infeed` | 인피드(fluid, in-article) | 모든 기기 |
 | 우측 사이드바 | `side` | 반응형(auto) | PC는 우측 고정, 모바일은 목록 아래로 이동 |
+| 결과 하단 · 우측 사이드바 | — (쿠팡파트너스) | 카드 + iframe | 항상(결과 유무 무관, `enabled:false`면 숨김) |
 
 > 광고가 3개라 정책상 여유가 있습니다. 페이지당 광고 수는 3~4개 이하를 권장하며,
 > 결과가 표시되기 전(히어로 영역)에는 광고를 넣지 않았습니다. **빈 콘텐츠 옆 광고는 정책 위반**이기 때문입니다.

@@ -19,6 +19,25 @@ const ADS_CONFIG = {
   }
 };
 
+/* --------------------------------------------------------------------------
+   [2] 쿠팡파트너스(Coupang Partners) 배너 설정 — 아래 세 줄만 바꾸면 됩니다.
+   --------------------------------------------------------------------------
+   1) linkUrl   : 파트너스 대시보드 '링크 생성'의 짧은 주소 (https://link.coupang.com/a/...)
+   2) iframeUrl : 파트너스 '다이나믹 배너' 주소 (https://ads-partners.coupang.com/widgets.html?...)
+                  → 값이 있으면 카드 안에 iframe 배너가 뜨고, 비어 있으면 추천 카드만 뜹니다.
+   3) title/subtitle/ctaText : 노출할 상품 묶음에 맞게 수정 (enabled:false 면 두 위치 모두 숨김)
+   ※ disclosureText(대가성 문구)는 쿠팡파트너스 활동 시 필수 표기입니다. 지우지 마세요.
+   -------------------------------------------------------------------------- */
+const COUPANG_CONFIG = {
+  enabled: true,
+  iframeUrl: '',                                           // ← 다이나믹 배너 주소 (없으면 빈 문자열)
+  linkUrl: 'https://link.coupang.com/a/YOUR_PARTNERS_ID',  // ← 내 파트너스 짧은 링크
+  title: 'SNS 운영 장비, 이 조합이면 끝납니다',
+  subtitle: '촬영용 삼각대·링라이트·마이크·휴대폰 거치대를 실제로 쓰는 것만 모았습니다.',
+  ctaText: '쿠팡에서 보기',
+  disclosureText: '이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.'
+};
+
 (function () {
   'use strict';
 
@@ -157,6 +176,73 @@ const ADS_CONFIG = {
       document.querySelectorAll('ins.adsbygoogle').forEach(() => {
         try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
       });
+    });
+  }
+
+  /* ---------------------------------------------------------------- coupang */
+  function coupangLinkIsPlaceholder() {
+    const link = String(COUPANG_CONFIG.linkUrl || '');
+    return !link || /YOUR_PARTNERS_ID/i.test(link);
+  }
+
+  function coupangNode(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function buildCoupangCard() {
+    const card = coupangNode('div', 'coupang-card');
+
+    card.appendChild(coupangNode('span', 'coupang-badge', '쿠팡파트너스'));
+    card.appendChild(coupangNode('h3', 'coupang-title', COUPANG_CONFIG.title || 'SNS 운영 추천 장비'));
+    if (COUPANG_CONFIG.subtitle) {
+      card.appendChild(coupangNode('p', 'coupang-sub', COUPANG_CONFIG.subtitle));
+    }
+
+    const iframeUrl = String(COUPANG_CONFIG.iframeUrl || '').trim();
+    if (iframeUrl) {
+      // 다이나믹 배너: 반응형 iframe
+      const frame = coupangNode('iframe', 'coupang-frame');
+      frame.setAttribute('src', iframeUrl);
+      frame.setAttribute('width', '100%');
+      frame.setAttribute('height', '200');
+      frame.setAttribute('frameborder', '0');
+      frame.setAttribute('scrolling', 'no');
+      frame.setAttribute('loading', 'lazy');
+      frame.setAttribute('allowtransparency', 'true');
+      frame.setAttribute('title', '쿠팡파트너스 추천 상품 배너');
+      card.appendChild(frame);
+    } else if (coupangLinkIsPlaceholder()) {
+      // 주소가 아직 'YOUR_PARTNERS_ID' 인 상태: 레이아웃 확인용 미리보기 안내
+      card.appendChild(coupangNode('p', 'coupang-ph',
+        '배너 미리보기 — app.js의 COUPANG_CONFIG.linkUrl(짧은 링크) 또는 iframeUrl(다이나믹 배너)에 파트너스 주소를 넣으면 실제 광고로 바뀝니다.'));
+    }
+
+    const cta = coupangNode('a', 'coupang-cta', COUPANG_CONFIG.ctaText || '쿠팡에서 보기');
+    cta.setAttribute('href', COUPANG_CONFIG.linkUrl || 'https://link.coupang.com/');
+    cta.setAttribute('target', '_blank');
+    cta.setAttribute('rel', 'sponsored noopener noreferrer');
+    card.appendChild(cta);
+
+    // 필수 대가성 문구 — iframe/카드 어느 쪽이든 항상 표시
+    card.appendChild(coupangNode('p', 'coupang-disclosure', COUPANG_CONFIG.disclosureText));
+
+    return card;
+  }
+
+  function renderCoupang() {
+    const slots = document.querySelectorAll('.coupang-slot');
+    if (!slots.length) return;
+    if (!COUPANG_CONFIG.enabled) {
+      slots.forEach((slot) => { slot.innerHTML = ''; slot.hidden = true; });
+      return;
+    }
+    slots.forEach((slot) => {
+      slot.hidden = false;
+      slot.innerHTML = '';
+      slot.appendChild(buildCoupangCard());
     });
   }
 
@@ -512,6 +598,7 @@ const ADS_CONFIG = {
   /* ---------------------------------------------------------------- boot */
   function boot() {
     initAds();
+    renderCoupang();
     $('year').textContent = String(new Date().getFullYear());
 
     // 확장프로그램이 넘긴 결과 (#report=...)
