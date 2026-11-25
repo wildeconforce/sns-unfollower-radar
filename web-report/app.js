@@ -1,0 +1,591 @@
+/* ==========================================================================
+   뒷삭 레이더 — 웹 리포트 앱 로직 (빌드 없는 바닐라 JS)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   [1] Google AdSense 설정 — 이 두 곳만 바꾸면 됩니다.
+   --------------------------------------------------------------------------
+   1) ADS_CONFIG.client  : 애드센스 승인 후 발급되는 게시자 ID (ca-pub-로 시작)
+   2) ADS_CONFIG.slots   : 광고 단위 ID 3개 (상단 / 인피드 / 사이드)
+   ※ 값이 'YOUR_...' 그대로이면 광고를 로드하지 않고 점선 미리보기 박스가 보입니다.
+     자세한 절차는 ADSENSE_SETUP.md 참고.
+   -------------------------------------------------------------------------- */
+const ADS_CONFIG = {
+  client: 'ca-pub-XXXXXXXXXXXXXXXX',      // ← YOUR_ADSENSE_CLIENT_ID
+  slots: {
+    top: 'YOUR_SLOT_ID_TOP',              // ← 상단 반응형 배너
+    infeed: 'YOUR_SLOT_ID_INFEED',        // ← 결과 중간 인피드
+    side: 'YOUR_SLOT_ID_SIDE'             // ← 우측(PC) / 하단(모바일)
+  }
+};
+
+(function () {
+  'use strict';
+
+  const CMP = window.Compare;
+  const LZ = window.LZ;
+  const CSVLib = window.CSV;
+
+  const SNAPSHOT_KEY = 'sur:snapshot:v1';
+  const PLATFORM_LABEL = {
+    threads: 'Threads',
+    instagram: 'Instagram',
+    facebook: 'Facebook',
+    meta: 'Meta (Instagram/Facebook)',
+    x: 'X (Twitter)',
+    demo: '데모'
+  };
+
+  const state = {
+    report: null,
+    tab: 'lostFollowers',
+    query: '',
+    sort: 'handle',
+    pageSize: 50,
+    page: 1,
+    demo: false,
+    source: '',
+    warnings: []
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    dropzone: $('dropzone'),
+    fileInput: $('fileInput'),
+    pickFile: $('pickFile'),
+    demoBtn: $('demoBtn'),
+    dzStatus: $('dzStatus'),
+    results: $('results'),
+    platformBadge: $('platformBadge'),
+    resultTitle: $('resultTitle'),
+    resultMeta: $('resultMeta'),
+    numNot: $('numNot'),
+    numLost: $('numLost'),
+    numFans: $('numFans'),
+    numMutual: $('numMutual'),
+    numFollowers: $('numFollowers'),
+    numFollowing: $('numFollowing'),
+    methodNote: $('methodNote'),
+    tabLost: $('tabLost'),
+    tabNot: $('tabNot'),
+    tabFans: $('tabFans'),
+    tabMutual: $('tabMutual'),
+    search: $('search'),
+    sort: $('sort'),
+    pageSize: $('pageSize'),
+    tableBody: $('tableBody'),
+    emptyRow: $('emptyRow'),
+    pager: $('pager'),
+    csvBtn: $('csvBtn'),
+    resetBtn: $('resetBtn')
+  };
+
+  /* ---------------------------------------------------------------- utils */
+  const nf = new Intl.NumberFormat('ko-KR');
+
+  function setStatus(message, kind) {
+    el.dzStatus.textContent = message || '';
+    el.dzStatus.className = 'dz-status' + (kind ? ' ' + kind : '');
+  }
+
+  function profileUrl(platform, handle) {
+    const h = String(handle || '');
+    if (/^\d+$/.test(h)) return 'https://x.com/i/user/' + h;
+    switch (platform) {
+      case 'threads': return 'https://www.threads.com/@' + h;
+      case 'instagram': return 'https://www.instagram.com/' + h + '/';
+      case 'x': return 'https://x.com/' + h;
+      case 'facebook': return 'https://www.facebook.com/' + h;
+      case 'meta': return 'https://www.instagram.com/' + h + '/';
+      default: return '#';
+    }
+  }
+
+  function displayHandle(handle) {
+    return /^\d+$/.test(String(handle || '')) ? 'ID ' + handle : '@' + handle;
+  }
+
+  function dateLabel(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' +
+      String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' +
+      String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function agoLabel(iso) {
+    const t = new Date(iso).getTime();
+    if (!t) return '';
+    const diff = Date.now() - t;
+    const day = Math.floor(diff / 86400000);
+    if (day >= 1) return day + '일 전';
+    const hour = Math.floor(diff / 3600000);
+    if (hour >= 1) return hour + '시간 전';
+    return Math.max(1, Math.floor(diff / 60000)) + '분 전';
+  }
+
+  /* ---------------------------------------------------------------- ads */
+  function hasAdConfig() {
+    return ADS_CONFIG.client && !/X{4,}/.test(ADS_CONFIG.client) &&
+      Object.values(ADS_CONFIG.slots).every((s) => s && !/^YOUR_/.test(s));
+  }
+
+  function initAds() {
+    const slots = document.querySelectorAll('.ad-slot');
+    if (!hasAdConfig()) {
+      document.body.classList.add('ads-preview');
+      slots.forEach((slot) => {
+        const ins = slot.querySelector('ins.adsbygoogle');
+        if (ins) ins.remove();
+      });
+      return;
+    }
+    slots.forEach((slot) => {
+      const key = slot.getAttribute('data-slot');
+      const ins = slot.querySelector('ins.adsbygoogle');
+      if (!ins || !ADS_CONFIG.slots[key]) return;
+      ins.setAttribute('data-ad-client', ADS_CONFIG.client);
+      ins.setAttribute('data-ad-slot', ADS_CONFIG.slots[key]);
+    });
+    const script = document.createElement('script');
+    script.async = true;
+    script.crossOrigin = 'anonymous';
+    script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(ADS_CONFIG.client);
+    document.head.appendChild(script);
+    script.addEventListener('load', () => {
+      document.querySelectorAll('ins.adsbygoogle').forEach(() => {
+        try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------------- snapshot */
+  function loadSnapshot() {
+    try {
+      const raw = localStorage.getItem(SNAPSHOT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function saveSnapshot(platform, me, followers, following, scannedAt) {
+    try {
+      localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({
+        platform: platform, me: me || '', scannedAt: scannedAt || new Date().toISOString(),
+        followers: followers, following: following
+      }));
+    } catch (e) { /* 저장 공간 부족 등은 무시 */ }
+  }
+
+  /* ---------------------------------------------------------------- analyze */
+  function normalizeAccounts(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((a) => {
+      if (Array.isArray(a)) return { u: String(a[0] || '').replace(/^@/, ''), n: String(a[1] || '') };
+      if (typeof a === 'string') return { u: a.replace(/^@/, ''), n: '' };
+      return { u: String(a.u || a.username || a.handle || '').replace(/^@/, ''), n: a.n || a.name || '' };
+    }).filter((a) => a.u);
+  }
+
+  /**
+   * @param {{platform, me, followers, following, lostFollowers?, scannedAt?, demo?, source?, warnings?}} input
+   */
+  function analyze(input) {
+    const followers = normalizeAccounts(input.followers);
+    const following = normalizeAccounts(input.following);
+    const scannedAt = input.scannedAt || new Date().toISOString();
+    const useSnapshot = input.useSnapshot !== false;
+    const prev = useSnapshot ? loadSnapshot() : null;
+    const platform = input.platform || 'threads';
+
+    const cmp = CMP.compare({ followers, following });
+
+    // 1) 확장프로그램이 계산해 넘긴 뒷삭 목록이 있으면 그것을 우선 사용
+    let lost = normalizeAccounts(input.lostFollowers);
+    let prevLabel = '';
+
+    // 2) 없으면 브라우저에 저장된 직전 스냅샷과 비교
+    if (!lost.length && useSnapshot && prev && Array.isArray(prev.followers)) {
+      const sameTarget = !prev.platform || prev.platform === platform;
+      if (sameTarget) {
+        const diff = CMP.diffSnapshots(
+          { followers: prev.followers, following: prev.following, scannedAt: prev.scannedAt },
+          { followers, following, scannedAt }
+        );
+        lost = diff.lostFollowers;
+        prevLabel = prev.scannedAt || '';
+      }
+    }
+
+    state.report = {
+      platform: platform,
+      me: input.me || '',
+      scannedAt: scannedAt,
+      followers: followers,
+      following: following,
+      lostFollowers: lost,
+      counts: cmp.counts,
+      groups: {
+        lostFollowers: lost,
+        notFollowingBack: cmp.notFollowingBack,
+        fans: cmp.fans,
+        mutual: cmp.mutual
+      },
+      demo: !!input.demo,
+      source: input.source || '',
+      warnings: input.warnings || []
+    };
+    state.tab = platform === 'demo' || input.demo ? 'notFollowingBack' : (lost.length ? 'lostFollowers' : 'notFollowingBack');
+    state.page = 1;
+    state.query = '';
+    el.search.value = '';
+    if (prevLabel) state.report.prevScannedAt = prevLabel;
+
+    if (!input.demo && useSnapshot && followers.length && following.length) {
+      saveSnapshot(platform, input.me, followers, following, scannedAt);
+    }
+    render();
+  }
+
+  /* ---------------------------------------------------------------- render */
+  function render() {
+    const r = state.report;
+    if (!r) return;
+    el.results.hidden = false;
+
+    const platformKey = r.demo ? 'demo' : r.platform;
+    el.platformBadge.className = 'badge ' + platformKey;
+    el.platformBadge.textContent = PLATFORM_LABEL[platformKey] || platformKey;
+
+    el.resultTitle.textContent = r.me ? '@' + r.me + ' 관계 분석' : '관계 분석 결과';
+    const parts = [];
+    if (r.scannedAt) parts.push('분석 ' + dateLabel(r.scannedAt));
+    if (r.prevScannedAt) parts.push('직전 스냅샷 ' + agoLabel(r.prevScannedAt));
+    if (r.source) parts.push(r.source);
+    el.resultMeta.textContent = parts.join(' · ');
+
+    el.numNot.textContent = nf.format(r.counts.notFollowingBack || 0);
+    el.numLost.textContent = nf.format(r.groups.lostFollowers.length || 0);
+    el.numFans.textContent = nf.format(r.counts.fans || 0);
+    el.numMutual.textContent = nf.format(r.counts.mutual || 0);
+    el.numFollowers.textContent = nf.format(r.counts.followers || 0);
+    el.numFollowing.textContent = nf.format(r.counts.following || 0);
+    el.methodNote.textContent = r.demo ? '데모 데이터 (실제 계정 아님)' : '';
+
+    el.tabLost.textContent = nf.format(r.groups.lostFollowers.length || 0);
+    el.tabNot.textContent = nf.format(r.groups.notFollowingBack.length || 0);
+    el.tabFans.textContent = nf.format(r.groups.fans.length || 0);
+    el.tabMutual.textContent = nf.format(r.groups.mutual.length || 0);
+
+    document.querySelectorAll('.tab').forEach((t) => {
+      const on = t.getAttribute('data-tab') === state.tab;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+
+    if (r.warnings && r.warnings.length) {
+      setStatus(r.warnings.join(' '), '');
+    }
+    renderTable();
+  }
+
+  function currentList() {
+    const r = state.report;
+    if (!r) return [];
+    let list = (r.groups[state.tab] || []).slice();
+    const q = state.query.trim().toLowerCase().replace(/^@/, '');
+    if (q) list = list.filter((a) => a.u.toLowerCase().includes(q) || (a.n || '').toLowerCase().includes(q));
+    list.sort((a, b) => {
+      if (state.sort === 'name') return (a.n || '').localeCompare(b.n || '', 'ko') || a.u.localeCompare(b.u);
+      return a.u.localeCompare(b.u);
+    });
+    return list;
+  }
+
+  const STATE_LABEL = {
+    lostFollowers: ['뒷삭', 'lost'],
+    notFollowingBack: ['비맞팔', 'notback'],
+    fans: ['상대만', 'fan'],
+    mutual: ['맞팔', 'mutual']
+  };
+
+  function renderTable() {
+    const list = currentList();
+    const total = list.length;
+    const size = state.pageSize;
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (state.page > pages) state.page = pages;
+    const start = (state.page - 1) * size;
+    const slice = list.slice(start, start + size);
+
+    el.tableBody.innerHTML = '';
+    el.emptyRow.hidden = total !== 0;
+
+    const frag = document.createDocumentFragment();
+    const [label, cls] = STATE_LABEL[state.tab] || ['', ''];
+
+    slice.forEach((acc, idx) => {
+      const tr = document.createElement('tr');
+
+      const no = document.createElement('td');
+      no.className = 'col-no';
+      no.textContent = String(start + idx + 1);
+      tr.appendChild(no);
+
+      const acct = document.createElement('td');
+      const wrap = document.createElement('div');
+      wrap.className = 'acct';
+      const av = document.createElement('span');
+      av.className = 'avatar';
+      av.textContent = (acc.u || '?').slice(0, 2);
+      const a = document.createElement('a');
+      a.className = 'acct-name';
+      a.href = profileUrl(state.report.platform, acc.u);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer nofollow';
+      a.textContent = displayHandle(acc.u);
+      wrap.appendChild(av);
+      wrap.appendChild(a);
+      acct.appendChild(wrap);
+      tr.appendChild(acct);
+
+      const name = document.createElement('td');
+      name.className = 'col-name';
+      name.textContent = acc.n || '—';
+      tr.appendChild(name);
+
+      const st = document.createElement('td');
+      st.className = 'col-state';
+      const tag = document.createElement('span');
+      tag.className = 'state-tag ' + cls;
+      tag.textContent = label;
+      st.appendChild(tag);
+      tr.appendChild(st);
+
+      frag.appendChild(tr);
+    });
+    el.tableBody.appendChild(frag);
+
+    // pagination
+    el.pager.innerHTML = '';
+    if (pages > 1) {
+      const mk = (text, page, disabled, active) => {
+        const b = document.createElement('button');
+        b.textContent = text;
+        if (disabled) b.disabled = true;
+        if (active) b.classList.add('active');
+        b.addEventListener('click', () => {
+          state.page = page;
+          renderTable();
+          el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        return b;
+      };
+      el.pager.appendChild(mk('‹', Math.max(1, state.page - 1), state.page === 1, false));
+      const windowSize = 5;
+      let from = Math.max(1, state.page - Math.floor(windowSize / 2));
+      let to = Math.min(pages, from + windowSize - 1);
+      from = Math.max(1, to - windowSize + 1);
+      for (let p = from; p <= to; p++) el.pager.appendChild(mk(String(p), p, false, p === state.page));
+      el.pager.appendChild(mk('›', Math.min(pages, state.page + 1), state.page === pages, false));
+      const info = document.createElement('span');
+      info.style.cssText = 'align-self:center;font-size:12px;color:#94a3b8;margin-left:6px';
+      info.textContent = total + '명 중 ' + (start + 1) + '–' + Math.min(start + size, total);
+      el.pager.appendChild(info);
+    }
+  }
+
+  /* ---------------------------------------------------------------- files */
+  async function handleFiles(fileList) {
+    const files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) return;
+    setStatus('파일을 읽는 중…');
+    el.demoBtn.disabled = true;
+    try {
+      const parsed = await window.SURParsers.parseFiles(files);
+      if (!parsed.followers.length && !parsed.following.length) {
+        throw new Error('팔로워/팔로잉 목록이 비어 있습니다. 다른 파일을 선택해 주세요.');
+      }
+      const source = parsed.sources && parsed.sources.length ? parsed.sources.join(' · ') : '파일 분석';
+      analyze({
+        platform: parsed.platform,
+        me: parsed.me,
+        followers: parsed.followers,
+        following: parsed.following,
+        lostFollowers: parsed.lostFollowers,
+        scannedAt: parsed.scannedAt,
+        source: source,
+        warnings: parsed.warnings
+      });
+      setStatus('분석 완료 — ' + files.map((f) => f.name).join(', '), 'ok');
+      el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      setStatus(err && err.message ? err.message : '파일을 분석하지 못했습니다.', 'error');
+    } finally {
+      el.demoBtn.disabled = false;
+      el.fileInput.value = '';
+    }
+  }
+
+  /* ---------------------------------------------------------------- demo */
+  function makeDemo() {
+    const seeds = [
+      'daily_log', 'seoul_walker', 'quiet_morning', 'korean_study', 'night_editor', 'coffee_note',
+      'photo_journal', 'slow_travel', 'page_turner', 'film_lover', 'green_thumb', 'city_light',
+      'hello_world', 'studio_kim', 'midnight_run', 'bread_lab', 'tiny_garden', 'book_club',
+      'sea_breeze', 'paper_plane', 'record_shop', 'warm_tea', 'old_camera', 'street_food',
+      'design_daily', 'mountain_air', 'quiet_place', 'letter_box', 'small_habit', 'summer_rain'
+    ];
+    let seed = 20261125;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const names = ['김민준', '이서연', '박도윤', '최지우', '정하준', '강수아', '윤예준', '임채원', '한지호', '오서윤'];
+    const make = (i) => {
+      const base = seeds[i % seeds.length];
+      const suffix = i < seeds.length ? '' : String(Math.floor(i / seeds.length) + 1);
+      return { u: base + suffix + '_' + String(i).padStart(2, '0'), n: names[i % names.length] };
+    };
+
+    const following = [];
+    for (let i = 0; i < 186; i++) following.push(make(i));
+    // 팔로워: following 의 65% + 추가 팬
+    const followers = following.filter(() => rnd() < 0.62).slice();
+    for (let i = 186; i < 236; i++) if (rnd() < 0.8) followers.push(make(i));
+
+    // 직전 스냅샷에만 있던 계정 7명 = 새로 뒷삭
+    const lost = [];
+    for (let i = 0; i < 7; i++) lost.push({ u: 'gone_account_' + (i + 1), n: '떠난 계정 ' + (i + 1), lastSeen: new Date(Date.now() - 86400000 * 3).toISOString() });
+
+    analyze({
+      platform: 'threads',
+      me: 'demo.account',
+      followers,
+      following,
+      lostFollowers: lost,
+      scannedAt: new Date().toISOString(),
+      demo: true,
+      source: '데모 데이터'
+    });
+    setStatus('데모 데이터로 체험 중입니다. 실제 계정 정보가 아닙니다.', '');
+    el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ---------------------------------------------------------------- csv */
+  function downloadCsv() {
+    const r = state.report;
+    if (!r) return;
+    const csv = CSVLib.reportToCsv({
+      platform: PLATFORM_LABEL[r.platform] || r.platform,
+      me: r.me ? '@' + r.me : '',
+      scannedAt: dateLabel(r.scannedAt),
+      groups: [
+        { label: '새로 뒷삭', accounts: r.groups.lostFollowers },
+        { label: '비맞팔', accounts: r.groups.notFollowingBack },
+        { label: '상대만 팔로우', accounts: r.groups.fans },
+        { label: '맞팔', accounts: r.groups.mutual }
+      ]
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'unfollower-report-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  /* ---------------------------------------------------------------- hash */
+  function readHashReport() {
+    const hash = (location.hash || '').replace(/^#/, '');
+    if (!hash) return null;
+    const m = /(?:^|&)report=([^&]+)/.exec(hash);
+    if (!m) return null;
+    const payload = LZ.decompressToJSON(decodeURIComponent(m[1]));
+    if (!payload) throw new Error('공유 링크의 데이터를 해석하지 못했습니다. 링크가 잘렸는지 확인해 주세요.');
+    return payload;
+  }
+
+  /* ---------------------------------------------------------------- boot */
+  function boot() {
+    initAds();
+    $('year').textContent = String(new Date().getFullYear());
+
+    // 확장프로그램이 넘긴 결과 (#report=...)
+    try {
+      const payload = readHashReport();
+      if (payload) {
+        analyze({
+          platform: payload.p || 'threads',
+          me: payload.me || '',
+          followers: payload.fr || [],
+          following: payload.fo || [],
+          lostFollowers: (payload.lost || []).map((x) => ({ u: x[0], n: x[1] || '', lastSeen: x[2] || '' })),
+          scannedAt: payload.at || '',
+          source: '확장프로그램 스캔',
+          useSnapshot: false   // 남의 결과 링크로 내 스냅샷을 덮어쓰지 않음
+        });
+        setStatus('확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
+      }
+    } catch (e) {
+      setStatus(e.message, 'error');
+    }
+
+    // 파일 선택/드래그
+    el.pickFile.addEventListener('click', (e) => { e.stopPropagation(); el.fileInput.click(); });
+    el.fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+    el.dropzone.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      el.fileInput.click();
+    });
+    el.dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.fileInput.click(); }
+    });
+    ['dragenter', 'dragover'].forEach((ev) => {
+      el.dropzone.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); el.dropzone.classList.add('dragover'); });
+    });
+    ['dragleave', 'drop'].forEach((ev) => {
+      el.dropzone.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); el.dropzone.classList.remove('dragover'); });
+    });
+    el.dropzone.addEventListener('drop', (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) handleFiles(files);
+    });
+    el.demoBtn.addEventListener('click', (e) => { e.stopPropagation(); makeDemo(); });
+    el.resetBtn.addEventListener('click', () => {
+      el.results.hidden = true;
+      state.report = null;
+      setStatus('');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    el.csvBtn.addEventListener('click', downloadCsv);
+
+    // 탭
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.tab = tab.getAttribute('data-tab');
+        state.page = 1;
+        render();
+      });
+    });
+
+    // 검색/정렬/페이지
+    let timer = null;
+    el.search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        state.query = el.search.value;
+        state.page = 1;
+        renderTable();
+      }, 120);
+    });
+    el.sort.addEventListener('change', () => { state.sort = el.sort.value; renderTable(); });
+    el.pageSize.addEventListener('change', () => { state.pageSize = parseInt(el.pageSize.value, 10) || 50; state.page = 1; renderTable(); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

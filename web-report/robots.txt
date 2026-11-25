@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://wildeconforce.kr/unfollower-report/sitemap.xml

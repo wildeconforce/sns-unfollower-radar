@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인정보처리방침 — 뒷삭 레이더</title>
+<meta name="description" content="뒷삭 레이더의 개인정보처리방침: 모든 분석은 브라우저 안에서만 실행되며 계정 목록은 서버로 전송되지 않습니다.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://wildeconforce.kr/unfollower-report/privacy.html">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l4-4"></path>
+        </svg>
+      </span>
+      <span class="brand-text">뒷삭 레이더</span>
+    </a>
+    <nav class="nav"><a href="./">도구로 돌아가기</a><a href="./#faq">FAQ</a></nav>
+  </div>
+</header>
+
+<main class="container" style="max-width:780px;padding-top:48px;padding-bottom:60px">
+  <h1 style="font-size:30px;margin-bottom:8px">개인정보처리방침</h1>
+  <p style="color:#5b6b82;font-size:14px">최종 수정일: 2026-11-25</p>
+
+  <p><strong>뒷삭 레이더</strong>(이하 “도구”)는 SNS 팔로워·팔로잉 목록을 비교해 비맞팔·뒷삭 계정을 정리하는 도구이며, <strong>서버를 운영하지 않습니다.</strong></p>
+
+  <h2 style="font-size:20px;margin-top:34px">1. 수집하지 않는 정보</h2>
+  <ul class="checks">
+    <li>SNS 계정 비밀번호, 2단계 인증 코드</li>
+    <li>이름·전화번호·주소 등 계정 프로필 자체의 개인정보</li>
+    <li>위치 정보, 연락처, 사진첩 등 기기 데이터</li>
+    <li>결제 정보</li>
+  </ul>
+  <p>도구는 어떤 사이트에서도 로그인을 대신 수행하지 않으며, 인증 정보를 읽거나 저장하지 않습니다.</p>
+
+  <h2 style="font-size:20px;margin-top:34px">2. 처리하는 정보와 처리 위치</h2>
+  <table class="table" style="border:1px solid #e6ebf2;border-radius:12px;overflow:hidden">
+    <thead><tr><th>구분</th><th>내용</th><th>처리 위치</th></tr></thead>
+    <tbody>
+      <tr><td>확장프로그램 스캔</td><td>본인 팔로워·팔로잉 핸들·표시 이름</td><td>브라우저 메모리 → <code>chrome.storage.local</code></td></tr>
+      <tr><td>스냅샷</td><td>직전 스캔 목록(뒷삭 비교용)</td><td><code>chrome.storage.local</code></td></tr>
+      <tr><td>파일 분석</td><td>업로드한 ZIP/JSON의 목록</td><td>브라우저 메모리(새로고침 시 소멸), 스냅샷은 <code>localStorage</code></td></tr>
+      <tr><td>공유 링크</td><td>결과 압축 문자열</td><td>URL의 <code>#</code> 뒤 (서버 기록 없음)</td></tr>
+    </tbody>
+  </table>
+  <p><strong>계정 목록은 외부 서버로 전송되지 않습니다.</strong> 웹 리포트는 정적 파일이며, 파일 내용을 받는 백엔드가 존재하지 않습니다.</p>
+
+  <h2 style="font-size:20px;margin-top:34px">3. 확장프로그램 권한</h2>
+  <ul class="checks">
+    <li><code>storage</code> — 스캔 결과와 스냅샷을 기기에 저장</li>
+    <li><code>scripting</code> — 사용자가 팝업을 연 탭에서 수집 코드를 실행</li>
+    <li><code>tabs</code> — 현재 탭 확인, 프로필/목록 페이지 이동</li>
+    <li><code>host_permissions</code> — threads.com, instagram.com, x.com, facebook.com의 본인 목록 읽기</li>
+  </ul>
+
+  <h2 style="font-size:20px;margin-top:34px">4. 제3자</h2>
+  <p><strong>Google AdSense</strong>가 이 페이지에 광고를 표시합니다. Google은 광고 쿠키·식별자를 사용할 수 있으며 이는 Google의 개인정보처리방침을 따릅니다. 광고는 사용자의 계정 목록 데이터에 접근하지 않습니다. 그 밖의 제3자 분석 도구는 사용하지 않습니다.</p>
+
+  <h2 style="font-size:20px;margin-top:34px">5. 사용자의 권리</h2>
+  <p>확장프로그램 설정에서 저장된 스냅샷·결과를 전부 삭제할 수 있고, 확장프로그램을 제거하면 <code>chrome.storage.local</code> 데이터가 함께 삭제됩니다. 웹 리포트의 <code>localStorage</code>는 브라우저의 사이트 데이터 삭제로 제거됩니다.</p>
+
+  <h2 style="font-size:20px;margin-top:34px">6. 문의</h2>
+  <p>이메일: (운영자 이메일을 입력하세요)</p>
+
+  <p style="margin-top:36px"><a class="btn primary" href="./">도구로 돌아가기</a></p>
+</main>
+
+<footer class="site-footer">
+  <div class="container copyright">© <span id="year">2026</span> 뒷삭 레이더. Meta · Google · X와 무관한 독립 도구입니다.</div>
+</footer>
+<script>document.getElementById('year').textContent = String(new Date().getFullYear());</script>
+</body>
+</html>

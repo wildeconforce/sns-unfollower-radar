@@ -1,0 +1,145 @@
+/*!
+ * content/collector.js — MAIN world 수집 러너
+ * -----------------------------------------------------------------------------
+ * 주입 순서: platforms/<platform>.js → content/dom.js → content/collector.js
+ * 설정은 주입 직후 window.__SUR_CFG__ 로 들어옵니다.
+ *
+ * 결과/진행 상황은 window.postMessage 로 올리고,
+ * content/bridge.js(ISOLATED world)가 이를 chrome.runtime 으로 중계합니다.
+ * (MAIN world 에서는 chrome.runtime 을 쓸 수 없기 때문)
+ */
+(function (root) {
+  'use strict';
+
+  var CFG = root.__SUR_CFG__ || {};
+  var SOURCE = 'sns-unfollower-radar';
+  var stopped = false;
+
+  function post(type, payload) {
+    try {
+      window.postMessage(Object.assign({ source: SOURCE, dir: 'up', type: type, runId: CFG.runId || '' }, payload || {}), '*');
+    } catch (e) { /* noop */ }
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (!ev || !ev.data || ev.data.source !== SOURCE || ev.data.dir !== 'down') return;
+    if (ev.data.type === 'stop') stopped = true;
+  });
+
+  function shouldStop() {
+    return stopped;
+  }
+
+  var lastPost = 0;
+  function progress(kind, count, method) {
+    var now = Date.now();
+    if (now - lastPost < 350 && count > 0) return;
+    lastPost = now;
+    post('progress', { kind: kind, count: count, method: method || '' });
+  }
+
+  var U = root.SURUtil;
+  var D = root.SURDOM;
+
+  // 서비스 워커의 무응답 워치독(2분)을 피하기 위한 하트비트
+  var heartbeat = setInterval(function () {
+    if (!stopped) post('heartbeat', { kind: CFG.kind || '' });
+  }, 10000);
+
+  (async function main() {
+    try {
+      await runCollect();
+    } finally {
+      clearInterval(heartbeat);
+    }
+  })();
+
+  async function runCollect() {
+    var platformId = CFG.platform;
+    var platform = (root.__SUR_PLATFORMS__ || {})[platformId];
+    if (!platform) {
+      post('error', { message: '플랫폼 모듈(' + platformId + ')을 불러오지 못했습니다.' });
+      return;
+    }
+    if (!U || !D) {
+      post('error', { message: '수집기 초기화에 실패했습니다. 페이지를 새로고침 후 다시 시도해 주세요.' });
+      return;
+    }
+
+    var ctx = {
+      me: CFG.me || '',
+      platform: platformId,
+      shouldStop: shouldStop,
+      progress: progress,
+      fetchJson: U.fetchJson,
+      readCookie: U.readCookie,
+      delay: function () { return U.safeDelay(CFG.delayMin || 800, CFG.delayMax || 1500); },
+      log: function (msg) { post('note', { message: msg }); }
+    };
+
+    var kind = CFG.kind || 'followers';
+    var notes = [];
+
+    try {
+      if (!platform.listUrl && !platform.domCollect) throw new Error('이 플랫폼은 수집을 지원하지 않습니다.');
+
+      // 1) API 시도
+      var apiResult = null;
+      if (typeof platform.apiCollect === 'function') {
+        try {
+          post('phase', { kind: kind, phase: 'api', message: 'API로 목록을 불러오는 중…' });
+          apiResult = await platform.apiCollect(kind, ctx);
+          if (apiResult && apiResult.accounts && apiResult.accounts.length > 0) {
+            post('done', {
+              kind: kind,
+              method: 'api',
+              accounts: apiResult.accounts,
+              complete: !!apiResult.complete,
+              notes: notes
+            });
+            return;
+          }
+          notes.push('API 응답이 비어 있어 화면(DOM) 수집으로 전환합니다.');
+        } catch (e) {
+          if (e && e.message === 'STOPPED') {
+            post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
+            return;
+          }
+          notes.push('API 사용 불가 → DOM 수집으로 전환 (' + (e && e.message ? e.message : e) + ')');
+          post('note', { message: notes[notes.length - 1] });
+        }
+      }
+
+      if (shouldStop()) { post('stopped', { kind: kind, message: '사용자가 중단했습니다.' }); return; }
+
+      // 2) DOM 폴백
+      post('phase', { kind: kind, phase: 'dom', message: '화면 목록을 스크롤하며 수집하는 중…' });
+      if (typeof platform.prepare === 'function') {
+        var ready = false;
+        try { ready = await platform.prepare(kind, ctx); } catch (e) { notes.push('목록 열기 실패: ' + e.message); }
+        if (!ready) {
+          throw new Error('팔로워/팔로잉 목록을 열지 못했습니다. 프로필 페이지에서 다시 시도해 주세요.');
+        }
+      }
+
+      var domResult = await platform.domCollect(kind, ctx);
+      post('done', {
+        kind: kind,
+        method: 'dom',
+        accounts: domResult.accounts || [],
+        complete: !!domResult.complete,
+        notes: notes
+      });
+    } catch (e) {
+      if (e && e.message === 'STOPPED') {
+        post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
+        return;
+      }
+      post('error', {
+        kind: kind,
+        message: (e && e.message) ? e.message : String(e),
+        notes: notes
+      });
+    }
+  }
+})(typeof self !== 'undefined' ? self : this);

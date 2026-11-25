@@ -1,0 +1,68 @@
+# 개인정보처리방침 (초안)
+
+최종 수정일: 2026-11-25
+
+**뒷삭 레이더**(이하 “도구”)는 SNS 팔로워·팔로잉 목록을 비교해 비맞팔·뒷삭 계정을 정리하는
+도구이며, **서버를 운영하지 않습니다.** 아래는 이 도구가 데이터를 다루는 방식을 설명합니다.
+
+## 1. 수집하지 않는 정보
+
+- SNS 계정 비밀번호, 2단계 인증 코드
+- 이름·전화번호·주소 등 계정 프로필 자체의 개인정보
+- 위치 정보, 연락처, 사진첩 등 기기 데이터
+- 결제 정보
+
+도구는 어떤 사이트에서도 로그인을 대신 수행하지 않으며, 인증 정보를 읽거나 저장하지 않습니다.
+
+## 2. 처리하는 정보와 처리 위치
+
+| 구분 | 내용 | 처리 위치 | 보관 |
+|---|---|---|---|
+| 확장프로그램 스캔 | 사용자가 로그인한 탭의 **본인** 팔로워·팔로잉 계정 핸들·표시 이름 | 사용자 브라우저 메모리 → `chrome.storage.local` | 사용자가 삭제할 때까지 (기기 로컬) |
+| 스냅샷 | 직전 스캔의 목록(뒷삭 비교용) | `chrome.storage.local` | 위와 동일 |
+| 웹 리포트 파일 분석 | 업로드한 ZIP/JSON의 팔로워·팔로잉 목록 | 브라우저 메모리 → `localStorage`(스냅샷) | 새로고침 시 메모리에서 사라짐, 스냅샷은 삭제 전까지 |
+| 공유 링크 | 결과를 압축한 문자열 | URL의 `#` 뒤 | 링크를 보관한 사람의 브라우저/메신저 |
+
+**계정 목록은 외부 서버로 전송되지 않습니다.** 웹 리포트는 정적 파일이며, 파일 내용을 받는
+백엔드가 존재하지 않습니다.
+
+## 3. 권한 사용 이유 (확장프로그램)
+
+- `storage` — 스캔 결과와 스냅샷을 기기에 저장
+- `scripting` — 사용자가 팝업을 연 탭에서 수집 코드를 실행
+- `tabs` — 현재 탭 확인 및 프로필/목록 페이지로 이동
+- `host_permissions`(threads.com, instagram.com, x.com, facebook.com 등) — 해당 사이트의 본인 목록을 읽기 위해
+
+## 4. 제3자
+
+- **Google AdSense**: 웹 리포트에 광고를 표시합니다. Google은 광고 쿠키·식별자를 사용할 수 있으며,
+  이는 Google의 개인정보처리방침을 따릅니다. 광고는 사용자의 계정 목록 데이터에 접근하지 않습니다.
+- 그 밖의 제3자 분석 도구는 사용하지 않습니다.
+
+## 5. 사용자의 권리
+
+- 설정에서 저장된 스냅샷·결과를 **전부 삭제**할 수 있습니다.
+- 브라우저에서 확장프로그램을 제거하면 `chrome.storage.local` 데이터가 함께 삭제됩니다.
+- 웹 리포트의 `localStorage`는 브라우저 사이트 데이터 삭제로 제거됩니다.
+
+## 6. 아동
+
+만 14세 미만 아동을 대상으로 하지 않으며, 아동의 데이터를 의도적으로 처리하지 않습니다.
+
+## 7. 변경
+
+본 방침이 바뀌면 이 문서와 웹 리포트의 개인정보 섹션에 함께 반영합니다.
+
+## 8. 문의
+
+이메일: (운영자 이메일을 입력하세요)
+
+---
+
+### 영문 요약 (English summary)
+
+This tool runs entirely in your browser. It reads your own follower/following lists from the
+logged-in tab (extension) or from an export file you drop onto the page (web report), compares them
+locally, and never sends that data to any server. No passwords or authentication codes are collected.
+Results are stored in `chrome.storage.local` / `localStorage` until you delete them. Ads are served by
+Google AdSense under Google's own privacy policy and receive no access to your account lists.

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>뒷삭 레이더</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v5l3 2"></path>
+          </svg>
+        </span>
+        <div>
+          <strong>뒷삭 레이더</strong>
+          <small>비맞팔 · 뒷삭 찾기</small>
+        </div>
+      </div>
+      <button id="settingsBtn" class="icon-btn" title="설정">⚙</button>
+    </header>
+
+    <section class="platform-bar" id="platformBar">
+      <span class="badge" id="platformBadge">감지 중…</span>
+      <span class="hint" id="platformHint">SNS 탭에서 열어 주세요</span>
+    </section>
+
+    <section class="scan-panel" id="scanPanel">
+      <label class="field">
+        <span>내 계정 핸들</span>
+        <input id="meInput" type="text" placeholder="예: jack.ai.lab" autocomplete="off" spellcheck="false">
+      </label>
+
+      <div class="actions">
+        <button id="scanBtn" class="btn primary" disabled>스캔 시작</button>
+        <button id="stopBtn" class="btn ghost" hidden>중단</button>
+      </div>
+
+      <div class="progress-wrap" id="progressWrap" hidden>
+        <div class="progress-bar"><i id="progressBar"></i></div>
+        <p class="progress-text" id="progressText">준비 중…</p>
+      </div>
+
+      <p class="notice" id="notice" hidden></p>
+    </section>
+
+    <section class="results" id="results" hidden>
+      <div class="stats">
+        <button class="stat" data-tab="notFollowingBack" id="statNot">
+          <span class="num" id="numNot">0</span>
+          <span class="label">비맞팔</span>
+        </button>
+        <button class="stat highlight" data-tab="lostFollowers" id="statLost">
+          <span class="num" id="numLost">0</span>
+          <span class="label">새로 뒷삭</span>
+        </button>
+        <button class="stat" data-tab="fans" id="statFans">
+          <span class="num" id="numFans">0</span>
+          <span class="label">상대만 팔로우</span>
+        </button>
+      </div>
+
+      <div class="meta-row">
+        <span id="resultMeta" class="meta">—</span>
+        <button id="refreshBtn" class="link-btn">새로고침</button>
+      </div>
+
+      <div class="top-report">
+        <button id="reportBtnTop" class="link-btn strong">웹 리포트에서 크게 보기 ↗</button>
+      </div>
+
+      <div class="toolbar">
+        <input id="searchInput" type="search" placeholder="계정 검색 (@ 없이)">
+        <select id="sortSelect" title="정렬">
+          <option value="handle">핸들순</option>
+          <option value="name">이름순</option>
+        </select>
+      </div>
+
+      <div class="list" id="list" role="list"></div>
+      <p class="empty" id="emptyState" hidden>표시할 계정이 없습니다.</p>
+
+      <div class="footer-actions">
+        <button id="csvBtn" class="btn subtle">CSV 다운로드</button>
+        <button id="reportBtn" class="btn dark">웹 리포트에서 크게 보기 ↗</button>
+      </div>
+
+      <div class="report-note" id="reportNote" hidden></div>
+    </section>
+
+    <footer class="bottom">
+      <span class="privacy">🔒 모든 처리는 브라우저 안에서만 · 서버 전송 없음</span>
+      <span class="ver">v1.0</span>
+    </footer>
+  </div>
+
+  <script src="lib/lz.js"></script>
+  <script src="lib/csv.js"></script>
+  <script src="lib/util.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

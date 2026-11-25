@@ -1,0 +1,63 @@
+:root {
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --line: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --brand: #0f172a;
+  --accent: #2563eb;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.wrap { max-width: 640px; margin: 0 auto; padding: 40px 20px 60px; }
+header h1 { font-size: 21px; margin: 0 0 6px; letter-spacing: -.4px; }
+header .sub { margin: 0 0 24px; color: var(--muted); font-size: 13px; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  box-shadow: 0 1px 2px rgba(15,23,42,.03);
+}
+.card h2 { font-size: 14px; margin: 0 0 12px; }
+.field { display: block; }
+.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+.field input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13.5px;
+  background: #fff;
+  color: var(--text);
+  font-family: inherit;
+}
+.field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.row-inline { display: flex; align-items: center; gap: 12px; }
+.help { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+.help code { background: #f1f5f9; padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
+.btn {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: .15s;
+}
+.btn.primary { background: var(--brand); color: #fff; }
+.btn.primary:hover { background: #1e293b; }
+.btn.danger { background: #fff; border-color: #fecdd3; color: #be123c; }
+.btn.danger:hover { background: #fff1f2; }
+.actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.msg { font-size: 12px; color: #059669; }

@@ -1,0 +1,49 @@
+/*!
+ * csv.js — 결과 CSV 생성 (Excel 한글 호환: UTF-8 BOM 포함)
+ * 확장프로그램과 웹 리포트가 공유합니다.
+ */
+(function (root) {
+  'use strict';
+
+  function escapeCell(value) {
+    if (value === null || value === undefined) return '';
+    var s = String(value);
+    if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  /**
+   * @param {Array<Array<string|number>>} rows
+   */
+  function buildCsv(rows) {
+    return rows.map(function (row) {
+      return row.map(escapeCell).join(',');
+    }).join('\r\n');
+  }
+
+  /**
+   * @param {{platform:string,me:string,scannedAt:string,groups:Array}} report
+   *   groups: [{key,label,accounts:[{u,n}]}]
+   */
+  function reportToCsv(report) {
+    var rows = [];
+    rows.push(['플랫폼', report.platform || '', '계정', report.me || '', '스캔 시각', report.scannedAt || '']);
+    rows.push([]);
+    var groups = report.groups || [];
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      rows.push(['[' + g.label + ']', (g.accounts || []).length + '명']);
+      rows.push(['No', '핸들', '표시 이름']);
+      var accs = g.accounts || [];
+      for (var j = 0; j < accs.length; j++) {
+        rows.push([j + 1, '@' + accs[j].u, accs[j].n || '']);
+      }
+      rows.push([]);
+    }
+    return '\ufeff' + buildCsv(rows);
+  }
+
+  var API = { escapeCell: escapeCell, buildCsv: buildCsv, reportToCsv: reportToCsv };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+  root.CSV = API;
+})(typeof self !== 'undefined' ? self : this);

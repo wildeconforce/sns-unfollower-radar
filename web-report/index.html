@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>뒷삭 레이더 — SNS 비맞팔·뒷삭(언팔로우) 찾기 무료 도구</title>
+<meta name="description" content="Threads·Instagram·X·Facebook에서 나만 팔로우한 계정(비맞팔), 새로 나를 언팔로우한 계정(뒷삭), 상대만 팔로우한 계정을 1초 만에 정리합니다. 파일은 서버로 전송되지 않고 브라우저 안에서만 분석됩니다.">
+<meta name="keywords" content="뒷삭, 언팔로우 확인, 비맞팔 찾기, 맞팔 확인, 인스타그램 맞팔, 스레드 맞팔, 트위터 맞팔, 팔로워 정리">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://wildeconforce.kr/unfollower-report/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="뒷삭 레이더 — SNS 비맞팔·뒷삭 찾기">
+<meta property="og:description" content="내 SNS 팔로워·팔로잉을 브라우저 안에서만 비교해 비맞팔과 새로 뒷삭한 계정을 정리합니다. 설치 없이 파일 업로드로 바로 사용.">
+<meta property="og:image" content="og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "뒷삭 레이더",
+  "applicationCategory": "SocialNetworkingApplication",
+  "operatingSystem": "Web",
+  "description": "SNS 팔로워·팔로잉 목록을 브라우저 안에서 비교해 비맞팔, 새로 뒷삭한 계정, 상대만 팔로우한 계정을 찾아주는 무료 웹 도구입니다.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "KRW" },
+  "inLanguage": "ko"
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l4-4"></path>
+        </svg>
+      </span>
+      <span class="brand-text">뒷삭 레이더</span>
+    </a>
+    <nav class="nav">
+      <a href="#how">사용법</a>
+      <a href="#faq">자주 묻는 질문</a>
+      <a href="#privacy">개인정보</a>
+    </nav>
+  </div>
+</header>
+
+<!-- 상단 반응형 배너 광고 -->
+<div class="container ad-top">
+  <div class="ad-slot" data-slot="top" aria-label="광고">
+    <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
+    <span class="ad-ph">광고 영역 · YOUR_ADSENSE_CLIENT_ID / YOUR_SLOT_ID_TOP</span>
+  </div>
+</div>
+
+<main id="main" class="container">
+  <section class="hero" id="hero">
+    <h1>나를 <em>뒷삭</em>한 계정,<br>1초 만에 찾아냅니다</h1>
+    <p class="lede">
+      Threads · Instagram · X · Facebook의 팔로워·팔로잉을 브라우저 안에서만 비교해
+      <strong>비맞팔</strong>, <strong>새로 뒷삭한 계정</strong>, <strong>상대만 팔로우한 계정</strong>을 정리합니다.
+      업로드한 파일은 서버로 전송되지 않습니다.
+    </p>
+
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="내 SNS 정보 파일 올리기">
+      <input type="file" id="fileInput" accept=".zip,.json,.js,.txt" hidden>
+      <span class="dz-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <path d="M7 9l5-5 5 5"></path><path d="M12 4v12"></path>
+        </svg>
+      </span>
+      <p class="dz-title">정보 파일을 여기에 끌어다 놓으세요</p>
+      <p class="dz-sub">Meta(Instagram·Facebook) · Threads · X의 <b>“내 정보 다운로드”</b> ZIP/JSON을 그대로 넣으면 됩니다.<br>파일은 브라우저 메모리에서만 읽습니다.</p>
+      <div class="dz-actions">
+        <button class="btn primary" id="pickFile" type="button">파일 선택</button>
+        <button class="btn subtle" id="demoBtn" type="button">데모 데이터로 체험하기</button>
+      </div>
+      <p class="dz-status" id="dzStatus" role="status"></p>
+    </div>
+
+    <p class="hero-alt">
+      크롬 확장프로그램을 쓰면 로그인된 탭에서 <b>스캔 시작</b> 한 번으로 자동 비교됩니다.
+      <a href="#how">설치·사용 방법 보기 →</a>
+    </p>
+  </section>
+
+  <div class="layout">
+    <div class="content-col">
+
+      <!-- 결과 -->
+      <section class="results" id="results" hidden>
+        <div class="results-head">
+          <div>
+            <span class="badge" id="platformBadge">—</span>
+            <h2 id="resultTitle">분석 결과</h2>
+            <p class="result-meta" id="resultMeta">—</p>
+          </div>
+          <div class="results-actions">
+            <button class="btn subtle" id="csvBtn" type="button">CSV 내려받기</button>
+            <button class="btn subtle" id="resetBtn" type="button">다른 파일 분석</button>
+          </div>
+        </div>
+
+        <div class="cards">
+          <div class="card stat-card">
+            <span class="stat-label">비맞팔</span>
+            <strong class="stat-num" id="numNot">0</strong>
+            <span class="stat-desc">내가 팔로우만 한 계정</span>
+          </div>
+          <div class="card stat-card accent-danger">
+            <span class="stat-label">새로 뒷삭</span>
+            <strong class="stat-num" id="numLost">0</strong>
+            <span class="stat-desc">직전 스캔 대비 팔로워에서 빠진 계정</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">상대만 팔로우</span>
+            <strong class="stat-num" id="numFans">0</strong>
+            <span class="stat-desc">나를 팔로우하지만 내가 안 한 계정</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">맞팔</span>
+            <strong class="stat-num" id="numMutual">0</strong>
+            <span class="stat-desc">서로 팔로우 중</span>
+          </div>
+        </div>
+
+        <div class="mini-stats">
+          <span>팔로워 <b id="numFollowers">0</b></span>
+          <span>팔로잉 <b id="numFollowing">0</b></span>
+          <span id="methodNote"></span>
+        </div>
+
+        <div class="ad-infeed">
+          <div class="ad-slot" data-slot="infeed" aria-label="광고">
+            <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="fluid" data-ad-layout="in-article"></ins>
+            <span class="ad-ph">인피드 광고 영역 · YOUR_SLOT_ID_INFEED</span>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab active" role="tab" data-tab="lostFollowers" aria-selected="true">새로 뒷삭 <i id="tabLost">0</i></button>
+          <button class="tab" role="tab" data-tab="notFollowingBack" aria-selected="false">비맞팔 <i id="tabNot">0</i></button>
+          <button class="tab" role="tab" data-tab="fans" aria-selected="false">상대만 팔로우 <i id="tabFans">0</i></button>
+          <button class="tab" role="tab" data-tab="mutual" aria-selected="false">맞팔 <i id="tabMutual">0</i></button>
+        </div>
+
+        <div class="table-tools">
+          <input type="search" id="search" placeholder="계정명·이름으로 검색" aria-label="검색">
+          <select id="sort" aria-label="정렬">
+            <option value="handle">핸들 가나다/ABC</option>
+            <option value="name">이름 가나다/ABC</option>
+          </select>
+          <select id="pageSize" aria-label="페이지당 개수">
+            <option value="50">50개씩</option>
+            <option value="100">100개씩</option>
+            <option value="200">200개씩</option>
+          </select>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr><th class="col-no">#</th><th>계정</th><th class="col-name">이름</th><th class="col-state">상태</th></tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+          <p class="empty" id="emptyRow" hidden>해당 목록에 계정이 없습니다.</p>
+        </div>
+        <div class="pager" id="pager"></div>
+      </section>
+
+      <!-- 설명 콘텐츠 -->
+      <section class="prose" id="what">
+        <h2>뒷삭 레이더는 무엇을 하나요?</h2>
+        <p>
+          SNS에서 “맞팔”은 서로 팔로우하는 관계입니다. 상대가 나를 언팔로우하면(흔히 <b>뒷삭</b>)
+          내 팔로워 목록에서만 조용히 사라지고, 내가 팔로우하는 목록에는 그대로 남습니다.
+          그래서 앱 안에서는 잘 보이지 않습니다. 뒷삭 레이더는 두 목록을 나란히 놓고
+          <b>차집합</b>을 계산해, 눈으로는 찾기 어려운 관계 변화를 표로 정리합니다.
+        </p>
+        <div class="three">
+          <div class="card mini">
+            <h3><span class="dot blue"></span>비맞팔</h3>
+            <p>내가 팔로우하는데 상대는 나를 팔로우하지 않는 계정. 팔로잉 정리의 첫 대상입니다.</p>
+          </div>
+          <div class="card mini">
+            <h3><span class="dot red"></span>새로 뒷삭</h3>
+            <p>직전 스캔 때는 팔로워였는데 이번에 사라진 계정. 스냅샷 비교로만 잡을 수 있습니다.</p>
+          </div>
+          <div class="card mini">
+            <h3><span class="dot green"></span>상대만 팔로우</h3>
+            <p>나를 팔로우하는데 내가 아직 팔로우하지 않은 계정. 맞팔로 전환할 후보입니다.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="prose" id="how">
+        <h2>사용 방법 — 두 가지</h2>
+        <ol class="steps">
+          <li>
+            <h3>1. 설치 없이, 정보 파일로 분석 (모든 기기)</h3>
+            <p>
+              Instagram·Facebook은 <b>설정 → 계정 센터 → 내 정보 다운로드</b>, X는 <b>설정 → 내 데이터 다운로드</b>에서
+              파일(ZIP)을 받습니다. 받은 ZIP을 위 영역에 끌어다 놓으면 팔로워·팔로잉 목록을 자동으로 찾아 비교합니다.
+              파일은 서버로 올라가지 않고 브라우저 안에서만 열립니다.
+            </p>
+          </li>
+          <li>
+            <h3>2. 크롬 확장프로그램으로 즉시 스캔</h3>
+            <p>
+              확장프로그램을 설치하고 SNS에 로그인한 탭에서 팝업을 열면, 현재 플랫폼을 자동으로 인식합니다.
+              <b>스캔 시작</b>을 누르면 팔로워·팔로잉 목록을 랜덤 지연을 두고 천천히 읽어 비교하고,
+              결과를 이 페이지로 넘겨 크게 볼 수 있습니다.
+            </p>
+          </li>
+          <li>
+            <h3>3. 결과 정리와 내보내기</h3>
+            <p>
+              카드와 표에서 계정을 검토하고, 필요하면 CSV로 내려받아 스프레드시트에서 정리하세요.
+              다음 스캔 때는 이전 결과와 비교해 <b>새로 뒷삭한 계정</b>만 따로 표시됩니다.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="prose" id="privacy">
+        <h2>개인정보와 안전</h2>
+        <p>
+          이 도구는 <b>서버가 없습니다</b>. 업로드한 파일과 계산 결과는 지금 보고 있는 브라우저 탭의 메모리에만 존재하고,
+          새로고침하면 사라집니다. 계정 비밀번호를 요구하지 않고, 로그인을 대신하지도 않습니다.
+        </p>
+        <ul class="checks">
+          <li>파일 업로드 → 브라우저에서 직접 파싱 (네트워크 전송 없음)</li>
+          <li>확장프로그램 데이터 → <code>chrome.storage.local</code>에만 저장</li>
+          <li>광고는 Google AdSense가 제공하며, 광고 쿠키는 Google 정책을 따릅니다.</li>
+          <li>결과 공유 링크는 데이터가 URL 뒤 <code>#</code>에 압축되어 붙고, 서버에는 기록되지 않습니다.</li>
+        </ul>
+        <p class="fine">
+          뒷삭 레이더는 Meta, Google, X와 제휴 관계가 없는 독립 도구입니다. 각 플랫폼의 이용약관을 존중하며,
+          과도한 자동 요청으로 상대 서비스에 부담을 주지 않도록 요청 사이에 지연을 둡니다.
+        </p>
+      </section>
+
+      <section class="prose" id="faq">
+        <h2>자주 묻는 질문</h2>
+        <details>
+          <summary>정보 파일 다운로드는 얼마나 걸리나요?</summary>
+          <p>Meta는 보통 몇 분에서 수 시간, X는 길게는 하루까지 걸립니다. 준비가 끝나면 이메일로 링크가 오고, 그 ZIP을 그대로 넣으면 됩니다.</p>
+        </details>
+        <details>
+          <summary>Threads는 파일 다운로드가 없나요?</summary>
+          <p>Threads는 Meta 계정 센터의 다운로드에 팔로워 정보가 포함되는 경우가 있지만, 계정 설정에 따라 다릅니다. 포함되지 않았다면 확장프로그램 방식으로 스캔하세요.</p>
+        </details>
+        <details>
+          <summary>“새로 뒷삭”이 비어 있어요.</summary>
+          <p>스냅샷 비교는 같은 계정으로 <b>두 번 이상</b> 스캔해야 동작합니다. 첫 스캔은 기준점만 저장합니다. 확장프로그램은 자동으로, 웹에서는 “이전 결과 불러오기”로 스냅샷을 이어갈 수 있습니다.</p>
+        </details>
+        <details>
+          <summary>계정이 비공개면 어떻게 되나요?</summary>
+          <p>비공개 계정의 팔로워 목록은 본인만 볼 수 있으므로, 본인 계정으로 로그인한 확장프로그램 스캔에서만 정상 동작합니다. 파일 분석은 본인 데이터이므로 제한이 없습니다.</p>
+        </details>
+        <details>
+          <summary>스캔이 중간에 멈추거나 목록이 적게 나와요.</summary>
+          <p>플랫폼이 목록을 지연 로딩하는 동안 스크롤이 끝나면 일부만 수집될 수 있습니다. 팝업의 안내에 따라 다시 스캔하거나, 정보 파일 방식을 함께 사용해 교차 확인하세요.</p>
+        </details>
+        <details>
+          <summary>결과를 친구에게 보낼 수 있나요?</summary>
+          <p>가능하지만 권하지 않습니다. 공유 링크에는 팔로워·팔로잉 핸들이 압축되어 들어 있습니다. 본인 기기에서만 열람하세요.</p>
+        </details>
+      </section>
+    </div>
+
+    <aside class="side-col">
+      <div class="ad-slot tall" data-slot="side" aria-label="광고">
+        <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
+        <span class="ad-ph">사이드 광고 영역 · YOUR_SLOT_ID_SIDE</span>
+      </div>
+
+      <div class="card tip">
+        <h3>이럴 때 유용해요</h3>
+        <ul>
+          <li>정리한 팔로잉 목록을 주기적으로 점검</li>
+          <li>“맞팔” 약속이 지켜졌는지 확인</li>
+          <li>이벤트·협업 계정의 관계 변화 추적</li>
+          <li>계정을 키우며 팔로워 질 관리</li>
+        </ul>
+      </div>
+
+      <div class="card tip">
+        <h3>안전 수칙</h3>
+        <ul>
+          <li>비밀번호를 어디에도 입력하지 마세요</li>
+          <li>하루 한두 번, 천천히 스캔하세요</li>
+          <li>결과 CSV는 개인정보로 취급하세요</li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div>
+      <strong>뒷삭 레이더</strong>
+      <p>브라우저에서만 동작하는 무료 SNS 관계 정리 도구.</p>
+    </div>
+    <div class="footer-links">
+      <a href="#how">사용법</a>
+      <a href="#privacy">개인정보</a>
+      <a href="privacy.html">개인정보처리방침</a>
+      <a href="#faq">FAQ</a>
+      <a href="#top">맨 위로</a>
+    </div>
+  </div>
+  <div class="container copyright">© <span id="year">2026</span> 뒷삭 레이더. Meta · Google · X와 무관한 독립 도구입니다.</div>
+</footer>
+
+<script src="lib/lz.js"></script>
+<script src="lib/compare.js"></script>
+<script src="lib/csv.js"></script>
+<script src="lib/zip.js"></script>
+<script src="lib/parsers.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

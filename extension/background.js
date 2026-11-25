@@ -1,0 +1,451 @@
+/*!
+ * background.js — 서비스 워커 (MV3)
+ * -----------------------------------------------------------------------------
+ * 역할
+ *  1) 팝업의 스캔 요청을 받아 대상 탭을 프로필/목록 페이지로 맞춘 뒤 수집기를 주입
+ *  2) 주입된 수집기의 진행 상황/결과를 모아 chrome.storage 에 저장 (팝업이 닫혀도 계속)
+ *  3) 직전 스냅샷과 비교해 "새로 뒷삭된 계정" 계산
+ *  4) 팝업에 상태 브로드캐스트
+ */
+importScripts('lib/util.js', 'lib/compare.js');
+
+const U = self.SURUtil;
+const CMP = self.Compare;
+
+const DEFAULT_SETTINGS = {
+  reportUrl: 'https://wildeconforce.kr/unfollower-report/',
+  delayMin: 800,
+  delayMax: 1500,
+  includeNames: true
+};
+
+const STATE_KEY = 'scanState';
+const RESULT_PREFIX = 'result:';
+const SNAP_PREFIX = 'snap:';
+
+let session = null;        // 현재 스캔 세션 (메모리)
+let pending = null;        // { runId, kind, resolve, reject }
+let idleTimer = null;
+
+// ---------------------------------------------------------------------------
+// 저장소 헬퍼
+// ---------------------------------------------------------------------------
+function getSettings() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['settings'], (data) => {
+      resolve(Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {}));
+    });
+  });
+}
+
+function saveSettings(patch) {
+  return getSettings().then((s) => new Promise((resolve) => {
+    chrome.storage.local.set({ settings: Object.assign({}, s, patch) }, resolve);
+  }));
+}
+
+function persistSession() {
+  if (!session) return;
+  const snapshot = JSON.parse(JSON.stringify(session));
+  chrome.storage.local.set({ [STATE_KEY]: snapshot });
+}
+
+function publicState() {
+  if (!session) return { status: 'idle' };
+  return {
+    runId: session.runId,
+    platform: session.platform,
+    me: session.me,
+    status: session.status,
+    phase: session.phase,
+    kind: session.kinds[session.kindIndex] || '',
+    counts: session.collected,
+    message: session.message || '',
+    error: session.error || '',
+    notes: session.notes || [],
+    method: session.method || {},
+    completed: session.completed || {},
+    startedAt: session.startedAt,
+    finishedAt: session.finishedAt
+  };
+}
+
+function broadcast() {
+  const state = publicState();
+  chrome.runtime.sendMessage({ type: 'state', state }, () => { void chrome.runtime.lastError; });
+}
+
+// ---------------------------------------------------------------------------
+// 탭 제어
+// ---------------------------------------------------------------------------
+function normalizeUrl(u) {
+  try {
+    const url = new URL(u);
+    return (url.hostname.replace(/^www\./, '') + url.pathname.replace(/\/+$/, '')).toLowerCase();
+  } catch (e) {
+    return '';
+  }
+}
+
+function getTab(tabId) {
+  return new Promise((resolve) => chrome.tabs.get(tabId, (tab) => resolve(tab || null)));
+}
+
+async function waitForTabComplete(tabId, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(listener);
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const listener = (id, info) => {
+      if (id === tabId && info.status === 'complete') finish(true);
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    const timer = setTimeout(() => finish(false), timeoutMs || 30000);
+    getTab(tabId).then((tab) => {
+      if (tab && tab.status === 'complete') finish(true);
+    });
+  });
+}
+
+async function ensurePage(s, kind) {
+  const target = U.listUrl(s.platform, kind, s.me);
+  if (!target) throw new Error('대상 URL을 만들 수 없습니다. 계정 핸들을 확인해 주세요.');
+  const tab = await getTab(s.tabId);
+  if (!tab) throw new Error('대상 탭을 찾을 수 없습니다.');
+  if (normalizeUrl(tab.url) === normalizeUrl(target)) return;
+  s.phase = 'navigate';
+  s.message = '프로필 페이지로 이동하는 중…';
+  persistSession();
+  broadcast();
+  await new Promise((resolve) => chrome.tabs.update(s.tabId, { url: target, active: true }, resolve));
+  const ok = await waitForTabComplete(s.tabId, 35000);
+  if (!ok) throw new Error('페이지 로딩이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.');
+  await new Promise((r) => setTimeout(r, 1200));
+}
+
+// ---------------------------------------------------------------------------
+// 주입
+// ---------------------------------------------------------------------------
+async function injectCollector(s, kind) {
+  const settings = await getSettings();
+  const cfg = {
+    platform: s.platform,
+    kind: kind,
+    me: s.me,
+    runId: s.runId,
+    delayMin: Math.max(300, Number(settings.delayMin) || 800),
+    delayMax: Math.max(400, Number(settings.delayMax) || 1500)
+  };
+
+  // 설정값을 페이지 변수로 주입 (files 주입은 인자를 넘길 수 없음)
+  await chrome.scripting.executeScript({
+    target: { tabId: s.tabId },
+    world: 'MAIN',
+    func: (c) => { window.__SUR_CFG__ = c; },
+    args: [cfg]
+  });
+
+  await chrome.scripting.executeScript({
+    target: { tabId: s.tabId },
+    world: 'ISOLATED',
+    files: ['content/bridge.js']
+  });
+
+  await chrome.scripting.executeScript({
+    target: { tabId: s.tabId },
+    world: 'MAIN',
+    files: [
+      'lib/util.js',
+      'platforms/' + s.platform + '.js',
+      'content/dom.js',
+      'content/collector.js'
+    ]
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 수집 실행
+// ---------------------------------------------------------------------------
+function armIdleTimer(s, kind) {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (pending && pending.runId === s.runId && pending.kind === kind) {
+      const p = pending;
+      pending = null;
+      p.reject(new Error('2분간 응답이 없어 수집을 멈췄습니다. 페이지가 멈췄는지 확인해 주세요.'));
+    }
+  }, 120000);
+}
+
+function collectKind(s, kind) {
+  return new Promise((resolve, reject) => {
+    pending = { runId: s.runId, kind: kind, resolve: resolve, reject: reject };
+    armIdleTimer(s, kind);
+  });
+}
+
+let reportChannel = null; // 미사용(향후 확장용)
+
+async function runScan(tabId, platform, me) {
+  if (session && session.status === 'running') {
+    throw new Error('이미 스캔이 진행 중입니다. 먼저 중단해 주세요.');
+  }
+  session = {
+    runId: 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    tabId: tabId,
+    platform: platform,
+    me: me,
+    kinds: ['followers', 'following'],
+    kindIndex: 0,
+    status: 'running',
+    phase: 'starting',
+    collected: { followers: 0, following: 0 },
+    method: {},
+    completed: {},
+    notes: [],
+    startedAt: new Date().toISOString()
+  };
+  persistSession();
+  broadcast();
+
+  try {
+    for (let i = 0; i < session.kinds.length; i++) {
+      const kind = session.kinds[i];
+      session.kindIndex = i;
+      session.phase = 'navigate';
+      session.message = (kind === 'followers' ? '팔로워' : '팔로잉') + ' 목록을 준비하는 중…';
+      persistSession();
+      broadcast();
+
+      await ensurePage(session, kind);
+      session.phase = 'inject';
+      session.message = '수집기를 실행하는 중…';
+      persistSession();
+      broadcast();
+      await injectCollector(session, kind);
+
+      const res = await collectKind(session, kind);
+      if (res && res.stopped) {
+        session.status = 'stopped';
+        session.message = '사용자가 중단했습니다. 수집된 부분만 표시합니다.';
+        break;
+      }
+      session.data = session.data || {};
+      session.data[kind] = res.accounts || [];
+      session.method[kind] = res.method || '';
+      session.completed[kind] = res.complete !== false;
+      if (res.notes && res.notes.length) session.notes = session.notes.concat(res.notes);
+    }
+
+    if (session.status !== 'stopped') session.status = 'done';
+    await finalize();
+  } catch (err) {
+    if (session.status !== 'stopped') {
+      session.status = 'error';
+      session.error = err && err.message ? err.message : String(err);
+    }
+    await finalize(true);
+  } finally {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    pending = null;
+    session.finishedAt = new Date().toISOString();
+    persistSession();
+    broadcast();
+  }
+}
+
+async function finalize(isError) {
+  const s = session;
+  if (!s) return;
+  const data = {
+    followers: (s.data && s.data.followers) || [],
+    following: (s.data && s.data.following) || []
+  };
+  if (data.followers.length === 0 && data.following.length === 0) return;
+
+  const result = CMP.compare(data);
+  const snapKey = SNAP_PREFIX + s.platform + ':' + s.me.toLowerCase();
+  const prev = await new Promise((resolve) => chrome.storage.local.get([snapKey], (d) => resolve(d[snapKey] || null)));
+  const diff = CMP.diffSnapshots(prev, {
+    followers: data.followers,
+    following: data.following,
+    scannedAt: new Date().toISOString()
+  });
+
+  // 부분 수집(오류/중단/미완료) 판정 — 스냅샷 갱신 여부와 UI 안내에 사용
+  const allComplete = s.kinds.every((k) => s.completed[k] === true);
+  const isPartial = !!isError || s.status === 'stopped' || !allComplete;
+
+  const scannedAt = new Date().toISOString();
+  const resultPayload = {
+    v: 1,
+    platform: s.platform,
+    me: s.me,
+    scannedAt: scannedAt,
+    counts: result.counts,
+    notFollowingBack: result.notFollowingBack,
+    fans: result.fans,
+    mutual: result.mutual,
+    lostFollowers: diff.lostFollowers,
+    unfollowedByMe: diff.unfollowedByMe,
+    followers: data.followers,
+    following: data.following,
+    method: s.method,
+    complete: s.completed,
+    notes: s.notes,
+    partial: isPartial,
+    prevScannedAt: prev ? prev.scannedAt : ''
+  };
+
+  await new Promise((resolve) => chrome.storage.local.set({ [RESULT_PREFIX + s.platform]: resultPayload }, resolve));
+
+  // 부분 수집일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
+  if (!isPartial) {
+    await new Promise((resolve) => chrome.storage.local.set({
+      [snapKey]: { scannedAt: scannedAt, followers: data.followers, following: data.following }
+    }, resolve));
+  } else {
+    s.notes = s.notes.concat(['부분 수집이라 스냅샷을 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
+  }
+  s.result = { counts: result.counts, lost: diff.lostFollowers.length };
+}
+
+// ---------------------------------------------------------------------------
+// 메시지 라우팅
+// ---------------------------------------------------------------------------
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg) return;
+
+  // 주입된 수집기에서 올라오는 메시지
+  if (msg.from === 'sur-bridge') {
+    handleCollectorMessage(msg);
+    return;
+  }
+
+  if (msg.type === 'start') {
+    runScan(msg.tabId, msg.platform, msg.me)
+      .then(() => sendResponse({ ok: true }))
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'stop') {
+    stopScan().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'getState') {
+    sendResponse({ state: publicState(), result: session && session.result ? session.result : null });
+    return true;
+  }
+
+  if (msg.type === 'getResult') {
+    chrome.storage.local.get([RESULT_PREFIX + msg.platform], (d) => {
+      sendResponse({ result: d[RESULT_PREFIX + msg.platform] || null });
+    });
+    return true;
+  }
+
+  if (msg.type === 'clearSnapshot') {
+    const key = SNAP_PREFIX + msg.platform + ':' + String(msg.me || '').toLowerCase();
+    chrome.storage.local.remove([key, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
+    return true;
+  }
+});
+
+function handleCollectorMessage(msg) {
+  if (!session || !pending) return;
+  const p = msg.payload || {};
+  if (p.runId && p.runId !== session.runId) return;
+
+  if (msg.type === 'progress') {
+    session.collected[p.kind] = p.count;
+    session.message = (p.kind === 'followers' ? '팔로워' : '팔로잉') + ' ' + p.count + '명 수집 중…';
+    armIdleTimer(session, pending.kind);
+    persistSession();
+    broadcast();
+    return;
+  }
+
+  if (msg.type === 'heartbeat') {
+    armIdleTimer(session, pending.kind);
+    return;
+  }
+
+  if (msg.type === 'phase') {
+    session.message = p.message || session.message;
+    armIdleTimer(session, pending.kind);
+    persistSession();
+    broadcast();
+    return;
+  }
+
+  if (msg.type === 'note') {
+    session.notes = (session.notes || []).concat([p.message]);
+    persistSession();
+    return;
+  }
+
+  if (msg.type === 'done') {
+    const cur = pending;
+    if (!cur || cur.kind !== p.kind) return;
+    pending = null;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    cur.resolve({ accounts: p.accounts || [], method: p.method, complete: p.complete, notes: p.notes || [] });
+    return;
+  }
+
+  if (msg.type === 'stopped') {
+    const cur = pending;
+    if (!cur) return;
+    pending = null;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    cur.resolve({ stopped: true });
+    return;
+  }
+
+  if (msg.type === 'error') {
+    const cur = pending;
+    if (!cur) return;
+    pending = null;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    cur.reject(new Error(p.message || '수집 중 오류가 발생했습니다.'));
+  }
+}
+
+async function stopScan() {
+  if (!session) return;
+  if (session.status !== 'running') return;
+  try {
+    await chrome.tabs.sendMessage(session.tabId, { type: 'sur.stop' });
+  } catch (e) { /* 브리지가 없을 수 있음 */ }
+  const cur = pending;
+  pending = null;
+  session.status = 'stopped';
+  session.message = '사용자가 중단했습니다.';
+  persistSession();
+  broadcast();
+  if (cur) cur.resolve({ stopped: true });
+}
+
+// 서비스 워커가 재시작되면 진행 중이던 세션은 끊긴 것으로 표시
+chrome.runtime.onStartup.addListener(markInterrupted);
+chrome.runtime.onInstalled.addListener(() => {
+  getSettings().then((s) => chrome.storage.local.set({ settings: s }));
+});
+
+function markInterrupted() {
+  chrome.storage.local.get([STATE_KEY], (d) => {
+    const st = d[STATE_KEY];
+    if (st && st.status === 'running') {
+      st.status = 'interrupted';
+      st.message = '브라우저/확장프로그램이 다시 시작되어 스캔이 중단되었습니다.';
+      chrome.storage.local.set({ [STATE_KEY]: st });
+    }
+  });
+}
