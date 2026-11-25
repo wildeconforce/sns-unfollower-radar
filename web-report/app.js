@@ -32,6 +32,8 @@ const COUPANG_CONFIG = {
   enabled: true,
   iframeUrl: '',                                           // ← 다이나믹 배너 주소 (없으면 빈 문자열)
   linkUrl: 'https://link.coupang.com/a/YOUR_PARTNERS_ID',  // ← 내 파트너스 짧은 링크
+  /* 주소가 아직 플레이스홀더이거나 https가 아니면 방문자에게 카드를 노출하지 않습니다.
+     레이아웃 확인은 주소 뒤에 ?coupang=preview (또는 #coupang-preview) 로 합니다. */
   title: 'SNS 운영 장비, 이 조합이면 끝납니다',
   subtitle: '촬영용 삼각대·링라이트·마이크·휴대폰 거치대를 실제로 쓰는 것만 모았습니다.',
   ctaText: '쿠팡에서 보기',
@@ -180,9 +182,29 @@ const COUPANG_CONFIG = {
   }
 
   /* ---------------------------------------------------------------- coupang */
+  /** https 주소만 허용 (javascript:, http:, 상대경로, 개행/공백 혼입 차단) */
+  function safeHttpsUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    if (/[\s"'<>\\`]/.test(raw)) return '';
+    if (!/^https:\/\/[^\/]+/i.test(raw)) return '';
+    return raw;
+  }
+
   function coupangLinkIsPlaceholder() {
     const link = String(COUPANG_CONFIG.linkUrl || '');
-    return !link || /YOUR_PARTNERS_ID/i.test(link);
+    return !link || /YOUR_PARTNERS_ID/i.test(link) || !safeHttpsUrl(link);
+  }
+
+  function coupangPreviewMode() {
+    return /(?:\?|&)coupang=preview\b/.test(location.search) || /coupang-preview/.test(location.hash || '');
+  }
+
+  /** 방문자에게 노출해도 되는 상태인지 (https 주소 + 플레이스홀더 아님) */
+  function coupangIsLive() {
+    if (!COUPANG_CONFIG.enabled) return false;
+    if (safeHttpsUrl(COUPANG_CONFIG.iframeUrl)) return true;
+    return !coupangLinkIsPlaceholder();
   }
 
   function coupangNode(tag, cls, text) {
@@ -201,7 +223,7 @@ const COUPANG_CONFIG = {
       card.appendChild(coupangNode('p', 'coupang-sub', COUPANG_CONFIG.subtitle));
     }
 
-    const iframeUrl = String(COUPANG_CONFIG.iframeUrl || '').trim();
+    const iframeUrl = safeHttpsUrl(COUPANG_CONFIG.iframeUrl);
     if (iframeUrl) {
       // 다이나믹 배너: 반응형 iframe
       const frame = coupangNode('iframe', 'coupang-frame');
@@ -215,13 +237,13 @@ const COUPANG_CONFIG = {
       frame.setAttribute('title', '쿠팡파트너스 추천 상품 배너');
       card.appendChild(frame);
     } else if (coupangLinkIsPlaceholder()) {
-      // 주소가 아직 'YOUR_PARTNERS_ID' 인 상태: 레이아웃 확인용 미리보기 안내
+      // 미리보기 모드에서만: 주소가 아직 'YOUR_PARTNERS_ID' 일 때의 자리 표시
       card.appendChild(coupangNode('p', 'coupang-ph',
         '배너 미리보기 — app.js의 COUPANG_CONFIG.linkUrl(짧은 링크) 또는 iframeUrl(다이나믹 배너)에 파트너스 주소를 넣으면 실제 광고로 바뀝니다.'));
     }
 
     const cta = coupangNode('a', 'coupang-cta', COUPANG_CONFIG.ctaText || '쿠팡에서 보기');
-    cta.setAttribute('href', COUPANG_CONFIG.linkUrl || 'https://link.coupang.com/');
+    cta.setAttribute('href', safeHttpsUrl(COUPANG_CONFIG.linkUrl) || 'https://link.coupang.com/');
     cta.setAttribute('target', '_blank');
     cta.setAttribute('rel', 'sponsored noopener noreferrer');
     card.appendChild(cta);
@@ -235,7 +257,8 @@ const COUPANG_CONFIG = {
   function renderCoupang() {
     const slots = document.querySelectorAll('.coupang-slot');
     if (!slots.length) return;
-    if (!COUPANG_CONFIG.enabled) {
+    // 꺼져 있거나, 살아 있는 파트너스 주소가 없으면(플레이스홀더/비https) 카드를 노출하지 않습니다.
+    if (!COUPANG_CONFIG.enabled || (!coupangIsLive() && !coupangPreviewMode())) {
       slots.forEach((slot) => { slot.innerHTML = ''; slot.hidden = true; });
       return;
     }
@@ -264,6 +287,13 @@ const COUPANG_CONFIG = {
   }
 
   /* ---------------------------------------------------------------- analyze */
+  /** 같은 계정의 스냅샷인지 — 핸들이 양쪽 다 확인되어 같을 때만 true */
+  function sameHandle(a, b) {
+    const x = String(a || '').replace(/^@+/, '').toLowerCase();
+    const y = String(b || '').replace(/^@+/, '').toLowerCase();
+    return !!x && !!y && x === y;
+  }
+
   function normalizeAccounts(list) {
     if (!Array.isArray(list)) return [];
     return list.map((a) => {
@@ -291,8 +321,12 @@ const COUPANG_CONFIG = {
     let prevLabel = '';
 
     // 2) 없으면 브라우저에 저장된 직전 스냅샷과 비교
+    let snapshotNote = '';
     if (!lost.length && useSnapshot && prev && Array.isArray(prev.followers)) {
-      const sameTarget = !prev.platform || prev.platform === platform;
+      // 플랫폼이 같고 계정 핸들도 확인되어 일치할 때만 같은 대상의 비교로 봅니다.
+      // (다른 계정 파일을 분석했거나 핸들을 알 수 없을 때 엉뚜한 "새로 뒷삭"을 막기 위함)
+      const samePlatform = !prev.platform || prev.platform === platform;
+      const sameTarget = samePlatform && sameHandle(prev.me, input.me);
       if (sameTarget) {
         const diff = CMP.diffSnapshots(
           { followers: prev.followers, following: prev.following, scannedAt: prev.scannedAt },
@@ -300,8 +334,13 @@ const COUPANG_CONFIG = {
         );
         lost = diff.lostFollowers;
         prevLabel = prev.scannedAt || '';
+      } else if (samePlatform) {
+        snapshotNote = '직전 스냅샷과 계정이 같다는 것을 확인하지 못해 “새로 뒷삭”은 비교하지 않았습니다.';
       }
     }
+
+    const warnings = (input.warnings || []).slice();
+    if (snapshotNote) warnings.push(snapshotNote);
 
     state.report = {
       platform: platform,
@@ -319,7 +358,7 @@ const COUPANG_CONFIG = {
       },
       demo: !!input.demo,
       source: input.source || '',
-      warnings: input.warnings || []
+      warnings: warnings
     };
     state.tab = platform === 'demo' || input.demo ? 'notFollowingBack' : (lost.length ? 'lostFollowers' : 'notFollowingBack');
     state.page = 1;
@@ -369,9 +408,6 @@ const COUPANG_CONFIG = {
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
 
-    if (r.warnings && r.warnings.length) {
-      setStatus(r.warnings.join(' '), '');
-    }
     renderTable();
   }
 
@@ -503,7 +539,9 @@ const COUPANG_CONFIG = {
         source: source,
         warnings: parsed.warnings
       });
-      setStatus('분석 완료 — ' + files.map((f) => f.name).join(', '), 'ok');
+      // 경고(읽지 못한 파일·목록 누락 등)는 성공 문구에 이어서 반드시 보여 줍니다.
+      const warn = (parsed.warnings && parsed.warnings.length) ? ' · ' + parsed.warnings.join(' ') : '';
+      setStatus('분석 완료 — ' + files.map((f) => f.name).join(', ') + warn, parsed.warnings && parsed.warnings.length ? 'warn' : 'ok');
       el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       setStatus(err && err.message ? err.message : '파일을 분석하지 못했습니다.', 'error');
@@ -585,14 +623,50 @@ const COUPANG_CONFIG = {
   }
 
   /* ---------------------------------------------------------------- hash */
+  const HASH_ERROR = '공유 링크의 데이터를 해석하지 못했습니다. 링크가 잘렸는지 확인해 주세요.';
+
   function readHashReport() {
     const hash = (location.hash || '').replace(/^#/, '');
     if (!hash) return null;
-    const m = /(?:^|&)report=([^&]+)/.exec(hash);
+    const m = /(?:^|&)report=([^&]*)/.exec(hash);
     if (!m) return null;
-    const payload = LZ.decompressToJSON(decodeURIComponent(m[1]));
-    if (!payload) throw new Error('공유 링크의 데이터를 해석하지 못했습니다. 링크가 잘렸는지 확인해 주세요.');
+    if (!m[1]) throw new Error(HASH_ERROR);
+    let payload = null;
+    try {
+      // 잘못된 % 인코딩(URIError) · 압축 해제 실패 · JSON 파싱 실패를 한 가지 안내로 모읍니다.
+      payload = LZ.decompressToJSON(decodeURIComponent(m[1]));
+    } catch (e) {
+      throw new Error(HASH_ERROR);
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error(HASH_ERROR);
+    const hasData = (Array.isArray(payload.fr) && payload.fr.length) ||
+      (Array.isArray(payload.fo) && payload.fo.length) ||
+      (Array.isArray(payload.lost) && payload.lost.length);
+    if (!hasData) throw new Error('공유 링크에 계정 목록이 없습니다. 확장프로그램에서 결과를 다시 열어 주세요.');
     return payload;
+  }
+
+  /** #report= 링크를 읽어 결과를 렌더합니다. 렌더했으면 true. */
+  function applyHashReport() {
+    try {
+      const payload = readHashReport();
+      if (!payload) return false;
+      analyze({
+        platform: payload.p || 'threads',
+        me: payload.me || '',
+        followers: payload.fr || [],
+        following: payload.fo || [],
+        lostFollowers: (payload.lost || []).map((x) => ({ u: x[0], n: x[1] || '', lastSeen: x[2] || '' })),
+        scannedAt: payload.at || '',
+        source: '확장프로그램 스캔',
+        useSnapshot: false   // 남의 결과 링크로 내 스냅샷을 덮어쓰지 않음
+      });
+      setStatus('확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
+      return true;
+    } catch (e) {
+      setStatus(e && e.message ? e.message : HASH_ERROR, 'error');
+      return false;
+    }
   }
 
   /* ---------------------------------------------------------------- boot */
@@ -602,24 +676,10 @@ const COUPANG_CONFIG = {
     $('year').textContent = String(new Date().getFullYear());
 
     // 확장프로그램이 넘긴 결과 (#report=...)
-    try {
-      const payload = readHashReport();
-      if (payload) {
-        analyze({
-          platform: payload.p || 'threads',
-          me: payload.me || '',
-          followers: payload.fr || [],
-          following: payload.fo || [],
-          lostFollowers: (payload.lost || []).map((x) => ({ u: x[0], n: x[1] || '', lastSeen: x[2] || '' })),
-          scannedAt: payload.at || '',
-          source: '확장프로그램 스캔',
-          useSnapshot: false   // 남의 결과 링크로 내 스냅샷을 덮어쓰지 않음
-        });
-        setStatus('확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
-      }
-    } catch (e) {
-      setStatus(e.message, 'error');
-    }
+    const fromHash = applyHashReport();
+    // 같은 탭에서 다른 공유 링크로 이동하면(해시만 바뀜) 다시 렌더합니다.
+    window.addEventListener('hashchange', () => { applyHashReport(); });
+    if (fromHash) el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     // 파일 선택/드래그
     el.pickFile.addEventListener('click', (e) => { e.stopPropagation(); el.fileInput.click(); });

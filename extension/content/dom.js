@@ -149,7 +149,8 @@
       var added = push(o.collect());
       var heightAfter = isDoc ? document.body.scrollHeight : root.scrollHeight;
       var moved = isDoc ? (window.scrollY > before + 10) : (root.scrollTop > before + 10);
-      var grew = heightAfter > heightBefore + 10 || moved;
+      // 스크롤 이동 · 새 계정 · 높이 변화 중 하나라도 있으면 아직 로딩 중일 수 있습니다.
+      var grew = heightAfter > heightBefore + 10 || moved || heightAfter > lastHeight + 10;
 
       if (!added && !grew) {
         stable++;
@@ -157,8 +158,8 @@
         stable = 0;
       }
       lastHeight = heightAfter;
+      // settleRounds 만큼 변화가 없을 때만 종료 — 지연 로딩으로 누락되지 않도록
       if (stable >= settleRounds) break;
-      if (!moved && added === 0 && heightAfter === lastHeight) break;
     }
     return { rounds: rounds, total: Object.keys(known).length };
   }

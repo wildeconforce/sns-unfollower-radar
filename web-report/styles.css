@@ -135,6 +135,7 @@ code { background: var(--bg-soft-2); padding: .12em .4em; border-radius: 6px; fo
 .dz-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .dz-status { margin: 14px 0 0; font-size: 13px; color: var(--muted); min-height: 1.2em; }
 .dz-status.error { color: var(--danger); }
+.dz-status.warn { color: #b45309; }
 .dz-status.ok { color: var(--ok); }
 .hero-alt { margin-top: 22px; font-size: 13.5px; color: var(--muted); }
 
@@ -169,7 +170,11 @@ code { background: var(--bg-soft-2); padding: .12em .4em; border-radius: 6px; fo
   box-shadow: var(--shadow);
   background: #fff;
   margin-bottom: 36px;
+  /* sticky 헤더(62px) 아래로 스크롤 정렬 — 제목이 헤더에 가리지 않게 */
+  scroll-margin-top: 78px;
 }
+/* 앵커로 이동하는 섹션도 sticky 헤더를 피합니다 */
+section[id] { scroll-margin-top: 74px; }
 .results-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .results-head h2 { font-size: 22px; margin: 8px 0 4px; }
 .result-meta { color: var(--muted); font-size: 13px; margin: 0; }
@@ -239,18 +244,19 @@ code { background: var(--bg-soft-2); padding: .12em .4em; border-radius: 6px; fo
 .col-name { width: 32%; }
 .col-state { width: 108px; }
 .table td.col-no { color: var(--muted-2); font-size: 12.5px; }
-.acct { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.acct { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
 .avatar {
   flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
   display: grid; place-items: center;
   background: var(--accent-soft); color: #3730a3;
   font-size: 12px; font-weight: 700; text-transform: uppercase;
 }
-.acct-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .acct-name:hover { color: var(--accent); }
 .state-tag {
   display: inline-block; padding: 3px 9px; border-radius: 999px;
   font-size: 11.5px; font-weight: 700;
+  white-space: nowrap;
 }
 .state-tag.lost { background: var(--danger-soft); color: #be123c; }
 .state-tag.notback { background: #fff7ed; color: #b45309; }
@@ -325,6 +331,7 @@ details p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 
 /* ---------------------------------------------------------------- coupang */
 .coupang-slot { margin: 26px 0 4px; }
+.coupang-slot:empty { display: none; }
 .side-col .coupang-slot { margin: 0; }
 .coupang-card {
   display: flex; flex-direction: column; gap: 9px;
@@ -382,14 +389,30 @@ details p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
   .stat-num { font-size: 24px; }
   .stat-desc { display: none; }
   .nav { display: none; }
-  .table { font-size: 13.5px; }
-  .table thead th, .table td { padding: 9px 10px; }
+  .table { font-size: 13.5px; table-layout: fixed; }
+  .table thead th, .table td { padding: 9px 8px; }
   .col-name, .table td.col-name { display: none; }
+  .col-state { width: 84px; }
+  .table .col-no { width: 36px; }
+  .avatar { width: 26px; height: 26px; font-size: 11px; }
+  .acct { gap: 8px; }
+  summary { min-height: 44px; display: flex; align-items: center; }
   .results-head h2 { font-size: 19px; }
   .coupang-card { padding: 14px 14px 12px; }
   .coupang-frame { height: 160px; }
   .coupang-cta { align-self: stretch; text-align: center; }
   .footer-inner { padding: 22px 20px 6px; }
+
+  /* 터치 조작: 최소 40~44px 타깃 */
+  .btn { min-height: 44px; padding: 11px 18px; }
+  .results-actions .btn { min-height: 40px; padding: 9px 13px; }
+  .tab { min-height: 40px; }
+  .pager button { min-height: 40px; min-width: 40px; }
+  /* iOS/안드로이드가 포커스 시 화면을 확대하지 않도록 16px 이상 유지 */
+  .table-tools input, .table-tools select { font-size: 16px; min-height: 44px; }
+  /* 탭 4개를 2×2로 정렬해 어색한 줄바꿈 제거 */
+  .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .tab { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

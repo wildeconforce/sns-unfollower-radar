@@ -46,8 +46,41 @@ function saveSettings(patch) {
 
 function persistSession() {
   if (!session) return;
-  const snapshot = JSON.parse(JSON.stringify(session));
-  chrome.storage.local.set({ [STATE_KEY]: snapshot });
+  // 수집한 계정 배열(data)은 메모리에만 두고 저장하지 않습니다.
+  // (진행 상황마다 수 MB 를 chrome.storage.local 에 쓰지 않도록)
+  const snapshot = JSON.parse(JSON.stringify({
+    runId: session.runId,
+    tabId: session.tabId,
+    platform: session.platform,
+    me: session.me,
+    status: session.status,
+    phase: session.phase,
+    kindIndex: session.kindIndex,
+    kinds: session.kinds,
+    collected: session.collected,
+    method: session.method,
+    completed: session.completed,
+    notes: session.notes,
+    message: session.message,
+    error: session.error,
+    startedAt: session.startedAt,
+    finishedAt: session.finishedAt
+  }));
+  chrome.storage.local.set({ [STATE_KEY]: snapshot }, () => { void chrome.runtime.lastError; });
+}
+
+/** chrome.storage.local 저장 — 실패(용량 초과 등)를 삼키지 않고 돌려줍니다 */
+function setLocal(obj) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.set(obj, () => {
+        const err = chrome.runtime.lastError;
+        resolve(err ? { ok: false, error: String(err.message || err) } : { ok: true });
+      });
+    } catch (e) {
+      resolve({ ok: false, error: String(e && e.message ? e.message : e) });
+    }
+  });
 }
 
 function publicState() {
@@ -66,7 +99,8 @@ function publicState() {
     method: session.method || {},
     completed: session.completed || {},
     startedAt: session.startedAt,
-    finishedAt: session.finishedAt
+    finishedAt: session.finishedAt,
+    storageError: session.storageError || ''
   };
 }
 
@@ -302,13 +336,22 @@ async function finalize(isError) {
     prevScannedAt: prev ? prev.scannedAt : ''
   };
 
-  await new Promise((resolve) => chrome.storage.local.set({ [RESULT_PREFIX + s.platform]: resultPayload }, resolve));
+  const savedResult = await setLocal({ [RESULT_PREFIX + s.platform]: resultPayload });
+  if (!savedResult.ok) {
+    // 용량 초과 등으로 결과 저장 실패 → 팝업에 명확히 알리고 CSV 보관을 안내
+    s.notes = s.notes.concat(['결과를 저장하지 못했습니다(저장 공간 부족). 팝업의 CSV 다운로드로 보관해 주세요.']);
+    s.storageError = savedResult.error;
+  }
 
   // 부분 수집일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
   if (!isPartial) {
-    await new Promise((resolve) => chrome.storage.local.set({
+    const savedSnap = await setLocal({
       [snapKey]: { scannedAt: scannedAt, followers: data.followers, following: data.following }
-    }, resolve));
+    });
+    if (!savedSnap.ok) {
+      s.notes = s.notes.concat(['저장 공간이 부족해 스냅샷을 갱신하지 못했습니다. 설정 > “저장된 스냅샷 모두 삭제” 후 다시 스캔해 주세요.']);
+      s.storageError = savedSnap.error;
+    }
   } else {
     s.notes = s.notes.concat(['부분 수집이라 스냅샷을 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
   }

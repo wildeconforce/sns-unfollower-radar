@@ -163,6 +163,14 @@ def test_libraries():
     ok("CSV BOM 포함", rep_text.startswith("\ufeff"), repr(rep_text[:5]))
     ok("CSV 한글 라벨", "비맞팔" in rep_text and "@alice" in rep_text)
 
+    # 수식 삽입 방지 (=, +, -, 탭으로 시작하는 셀)
+    ctx.eval("""
+      var csv2 = CSV.buildCsv([['=cmd|calc', '+1', '-2', '@handle', '정상']]);
+    """)
+    csv2 = ctx.eval("csv2")
+    ok("CSV 수식 삽입 방지", csv2.startswith("'=cmd|calc,'+1,'-2,@handle,정상"), csv2)
+    ok("CSV 핸들(@)은 그대로", "@handle" in csv2 and "'@handle" not in csv2)
+
 
 # ---------------------------------------------------------------------------
 # 3) ZIP (실제 ZIP 바이트로 end-to-end)
@@ -331,10 +339,11 @@ def html_tree(rel="web-report/index.html"):
     return parser.root
 
 
-def app_ctx(hash_value=""):
+def app_ctx(hash_value="", search=""):
     ctx = new_ctx()
     ctx.eval("var __DOM_TREE__ = %s;" % json.dumps(html_tree(), ensure_ascii=False))
     ctx.eval("var __HASH__ = %s;" % json.dumps(hash_value))
+    ctx.eval("var __SEARCH__ = %s;" % json.dumps(search))
     eval_file(ctx, "tools/dom_shim.js")
     for lib in ("web-report/lib/lz.js", "web-report/lib/compare.js", "web-report/lib/csv.js",
                 "web-report/lib/zip.js", "web-report/lib/parsers.js"):
@@ -348,11 +357,12 @@ def q(ctx, expr):
     return ctx.eval(expr)
 
 
-def app_ctx_with(app_src, hash_value=""):
+def app_ctx_with(app_src, hash_value="", search=""):
     """app.js 소스를 바꿔치기해 설정값(iframe/off)별 렌더링을 검증할 때 사용."""
     ctx = new_ctx()
     ctx.eval("var __DOM_TREE__ = %s;" % json.dumps(html_tree(), ensure_ascii=False))
     ctx.eval("var __HASH__ = %s;" % json.dumps(hash_value))
+    ctx.eval("var __SEARCH__ = %s;" % json.dumps(search))
     eval_file(ctx, "tools/dom_shim.js")
     for lib in ("web-report/lib/lz.js", "web-report/lib/compare.js", "web-report/lib/csv.js",
                 "web-report/lib/zip.js", "web-report/lib/parsers.js"):
@@ -473,7 +483,7 @@ def test_app():
 
 
 def test_coupang():
-    section("9. 쿠팡파트너스 배너 슬롯 (기본 카드 · iframe · 끄기)")
+    section("9. 쿠팡파트너스 배너 슬롯 (플레이스홀더 숨김 · 미리보기 · iframe · 끄기 · https 검증)")
     app_src = open(os.path.join(ROOT, "web-report/app.js"), encoding="utf-8").read()
     html = open(os.path.join(ROOT, "web-report/index.html"), encoding="utf-8").read()
     css = open(os.path.join(ROOT, "web-report/styles.css"), encoding="utf-8").read()
@@ -486,34 +496,65 @@ def test_coupang():
     ok("대가성 문구 원문 포함", COUPANG_DISCLOSURE in app_src)
     ok("HTML 쿠팡 슬롯 2곳", html.count('class="coupang-slot') == 2, str(html.count('class="coupang-slot')))
     ok("CSS 쿠팡 카드 스타일", ".coupang-card" in css and ".coupang-disclosure" in css)
+    ok("CSS 빈 슬롯 숨김", ".coupang-slot:empty" in css)
     ok("ADSENSE_SETUP 쿠팡 안내", "COUPANG_CONFIG" in setup and "iframeUrl" in setup)
 
-    # 9-1 기본(플레이스홀더 카드)
+    # 9-1 기본(플레이스홀더 주소) → 방문자에게는 카드 미노출
     ctx = app_ctx()
-    ok("기본: 카드 강제 렌더(2곳)", q(ctx, "document.querySelectorAll('.coupang-card').length") == 2,
+    ok("기본: 카드 미렌더(방문자 보호)", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
        str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
-    ok("기본: 결과 하단 슬롯 표시", q(ctx, "document.getElementById('coupangResult').hidden") is False)
-    ok("기본: 우측 사이드 슬롯 표시", q(ctx, "document.getElementById('coupangSide').hidden") is False)
+    ok("기본: 결과 하단 슬롯 숨김", q(ctx, "document.getElementById('coupangResult').hidden") is True)
+    ok("기본: 우측 사이드 슬롯 숨김", q(ctx, "document.getElementById('coupangSide').hidden") is True)
+    ok("기본: 개발자용 안내 문구 비노출",
+       "COUPANG_CONFIG" not in q(ctx, "document.body.textContent || ''"))
     ok("기본: 슬롯이 결과 영역 안",
        str(q(ctx, "document.getElementById('coupangResult').parentNode.getAttribute('class')")).startswith("results"))
-    ok("기본: iframeUrl 비어 있으면 iframe 없음", q(ctx, "document.querySelectorAll('.coupang-frame').length") == 0)
-    ok("기본: 배지 문구", "쿠팡파트너스" in q(ctx, "document.querySelectorAll('.coupang-badge')[0].textContent"))
-    ok("기본: 제목·부제 표시",
+
+    # 9-2 미리보기 모드 (?coupang=preview) → 레이아웃 확인용 카드
+    ctx = app_ctx(search='?coupang=preview')
+    ok("미리보기: 카드 2곳", q(ctx, "document.querySelectorAll('.coupang-card').length") == 2,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+    ok("미리보기: 결과 하단 슬롯 표시", q(ctx, "document.getElementById('coupangResult').hidden") is False)
+    ok("미리보기: 우측 사이드 슬롯 표시", q(ctx, "document.getElementById('coupangSide').hidden") is False)
+    ok("미리보기: iframeUrl 비어 있으면 iframe 없음", q(ctx, "document.querySelectorAll('.coupang-frame').length") == 0)
+    ok("미리보기: 배지 문구", "쿠팡파트너스" in q(ctx, "document.querySelectorAll('.coupang-badge')[0].textContent"))
+    ok("미리보기: 제목·부제 표시",
        bool(q(ctx, "document.querySelectorAll('.coupang-title')[0].textContent")) and
        bool(q(ctx, "document.querySelectorAll('.coupang-sub')[0].textContent")))
-    ok("기본: CTA 주소(link.coupang.com)",
+    ok("미리보기: CTA 주소(link.coupang.com)",
        str(q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('href')")).startswith("https://link.coupang.com/a/"))
-    ok("기본: CTA 새 창 + sponsored",
+    ok("미리보기: CTA 새 창 + sponsored",
        q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('target')") == "_blank" and
        "sponsored" in str(q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('rel')")))
-    ok("기본: 대가성 문구 2곳", q(ctx, "document.querySelectorAll('.coupang-disclosure').length") == 2)
-    ok("기본: 대가성 문구 원문 일치",
+    ok("미리보기: 대가성 문구 2곳", q(ctx, "document.querySelectorAll('.coupang-disclosure').length") == 2)
+    ok("미리보기: 대가성 문구 원문 일치",
        q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent") == COUPANG_DISCLOSURE,
        str(q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent")))
-    ok("기본: 플레이스홀더 안내 표시", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 2 and
+    ok("미리보기: 플레이스홀더 안내 표시", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 2 and
        "COUPANG_CONFIG" in q(ctx, "document.querySelectorAll('.coupang-ph')[0].textContent"))
 
-    # 9-2 iframeUrl 설정 → 반응형 iframe
+    # 9-3 실제 https 링크를 넣으면 카드 노출 (미리보기 파라미터 없이도)
+    real_src = re.sub(r"linkUrl:\s*'[^']*'", "linkUrl: 'https://link.coupang.com/a/AbCdEf123'", app_src, count=1)
+    ok("실주소 치환 준비", real_src != app_src)
+    ctx = app_ctx_with(real_src)
+    ok("실주소: 카드 2곳", q(ctx, "document.querySelectorAll('.coupang-card').length") == 2,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+    ok("실주소: CTA 링크 반영",
+       q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('href')") == "https://link.coupang.com/a/AbCdEf123",
+       str(q(ctx, "document.querySelectorAll('.coupang-cta')[0].getAttribute('href')")))
+    ok("실주소: 미리보기 안내 없음", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 0)
+
+    # 9-4 위험한 스킴은 거부 (javascript: / http:)
+    bad_src = re.sub(r"linkUrl:\s*'[^']*'", "linkUrl: 'javascript:alert(1)'", app_src, count=1)
+    ctx = app_ctx_with(bad_src)
+    ok("javascript: 링크 거부(카드 미노출)", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+    http_src = re.sub(r"linkUrl:\s*'[^']*'", "linkUrl: 'http://link.coupang.com/a/x'", app_src, count=1)
+    ctx = app_ctx_with(http_src)
+    ok("http: 링크 거부(카드 미노출)", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+
+    # 9-5 iframeUrl 설정 → 반응형 iframe
     iframe_url = "https://ads-partners.coupang.com/widgets.html?id=1234&template=carousel&trackingCode=AF0000000"
     iframe_src = re.sub(r"iframeUrl:\s*''", "iframeUrl: '%s'" % iframe_url, app_src, count=1)
     ok("iframe 설정 치환 준비", iframe_src != app_src)
@@ -528,9 +569,15 @@ def test_coupang():
        q(ctx, "document.querySelectorAll('.coupang-disclosure')[0].textContent") == COUPANG_DISCLOSURE)
     ok("iframe 모드: 미리보기 안내 없음", q(ctx, "document.querySelectorAll('.coupang-ph').length") == 0)
 
-    # 9-3 enabled:false → 렌더 안 함
+    # 9-6 iframe 에 위험한 스킴이 들어가면 iframe 을 만들지 않음
+    bad_iframe_src = re.sub(r"iframeUrl:\s*''", "iframeUrl: 'javascript:alert(1)'", app_src, count=1)
+    ctx = app_ctx_with(bad_iframe_src)
+    ok("iframe javascript: 거부", q(ctx, "document.querySelectorAll('.coupang-frame').length") == 0,
+       str(q(ctx, "document.querySelectorAll('.coupang-frame').length")))
+
+    # 9-7 enabled:false → 렌더 안 함
     off_src = re.sub(r"enabled:\s*true", "enabled: false", app_src, count=1)
-    ctx = app_ctx_with(off_src)
+    ctx = app_ctx_with(off_src, search='?coupang=preview')
     ok("끄기: 슬롯 숨김", q(ctx, "document.getElementById('coupangResult').hidden") is True and
        q(ctx, "document.getElementById('coupangSide').hidden") is True)
     ok("끄기: 카드 미렌더", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
@@ -687,6 +734,26 @@ def test_popup():
     except Exception as exc:  # noqa: BLE001
         ok("팝업 CSV 동작", False, str(exc))
 
+    # 목록 렌더 상한 (수천 개일 때 팝업 DOM 보호)
+    big = dict(POPUP_RESULT)
+    big['notFollowingBack'] = [{"u": "bulk%05d" % i, "n": ""} for i in range(1200)]
+    big['counts'] = dict(POPUP_RESULT['counts'], notFollowingBack=1200)
+    ctx2 = popup_ctx(storage={"settings": {"reportUrl": "https://wildeconforce.kr/unfollower-report/"},
+                              "result:threads": big, "me:threads": "jack.ai.lab"})
+    rows2 = q(ctx2, "document.getElementById('list').children.length")
+    ok("팝업 목록 300개까지만 렌더(안내 1개 포함)", rows2 == 301, str(rows2))
+    ok("팝업 더보기 안내", "더 있습니다" in q(ctx2, "document.getElementById('list').textContent"))
+
+    # 리포트 주소 설정이 비었을 때도 기본 주소로 연다
+    ctx3 = popup_ctx(storage={"settings": {"reportUrl": ""},
+                              "result:threads": POPUP_RESULT, "me:threads": "jack.ai.lab"})
+    q(ctx3, "document.getElementById('reportBtnTop').click()")
+    drain(ctx3)
+    created3 = json.loads(q(ctx3, "JSON.stringify(__chromeLog.created)"))
+    ok("빈 리포트 설정 → 기본 주소",
+       bool(created3) and created3[0]["url"].startswith("https://wildeconforce.kr/unfollower-report/#report="),
+       str(created3[:1])[:100])
+
     # 통합: 팝업이 만든 링크 → 웹 리포트가 같은 수치로 렌더
     if url and "#report=" in url:
         hash_part = "#" + url.split("#", 1)[1]
@@ -722,6 +789,13 @@ def test_background():
         if not l.startswith("ok "):
             print("     " + l)
 
+    # 수집한 계정 배열은 저장 상태(scanState)에 넣지 않음 (진행마다 수 MB 쓰기 방지)
+    state_json = ctx.eval("JSON.stringify(__bgLog.storage['scanState'] || null)")
+    ok("scanState 저장됨", state_json not in ("null", None, ""), str(state_json)[:60])
+    ok("scanState 에 계정 배열 없음", "\"data\"" not in str(state_json), str(state_json)[:120])
+    result_json = ctx.eval("JSON.stringify(__bgLog.storage['result:threads'] || null)")
+    ok("결과에는 팔로워/팔로잉 포함", "\"followers\"" in str(result_json))
+
 
 def test_popup_detection():
     section("8. 팝업 핸들 자동 감지 (홈 화면 폴백 / 미지원 페이지)")
@@ -750,6 +824,176 @@ def test_popup_detection():
     ok("X 배지", q(ctx, "document.getElementById('platformBadge').textContent") == "X (Twitter)")
 
 
+def lz_encode(payload_js):
+    """앱과 같은 LZ 구현으로 '#report=...' 해시를 만듭니다."""
+    ctx = new_ctx()
+    eval_file(ctx, "web-report/lib/lz.js")
+    return ctx.eval("'#report=' + LZ.compressToJSON(%s)" % payload_js)
+
+
+def test_hash_robustness():
+    section("10. #report= 해시 엣지케이스 (깨진 링크·빈 링크·대용량)")
+
+    # 10-1 잘못된 퍼센트 인코딩 → 한국어 안내, 결과 숨김
+    ctx = app_ctx("#report=%E0%A4%A")
+    msg = q(ctx, "document.getElementById('dzStatus').textContent")
+    ok("잘못된 % 인코딩: 결과 숨김", q(ctx, "document.getElementById('results').hidden") is True)
+    ok("잘못된 % 인코딩: 한국어 안내", "공유 링크" in msg and "URI" not in msg, msg)
+
+    # 10-2 LZ 로는 풀리지만 JSON 이 아닌 데이터 (SyntaxError 노출 방지)
+    ctx = new_ctx()
+    eval_file(ctx, "web-report/lib/lz.js")
+    bad = ctx.eval("'#report=' + LZ.compress('hello world not json')")
+    ctx = app_ctx(bad)
+    msg = q(ctx, "document.getElementById('dzStatus').textContent")
+    ok("JSON 아님: 결과 숨김", q(ctx, "document.getElementById('results').hidden") is True)
+    ok("JSON 아님: 한국어 안내", "공유 링크" in msg and "Unexpected" not in msg, msg)
+
+    # 10-3 빈 페이로드
+    ctx = app_ctx("#report=")
+    ok("빈 해시: 결과 숨김", q(ctx, "document.getElementById('results').hidden") is True)
+    ok("빈 해시: 안내 표시", "공유 링크" in q(ctx, "document.getElementById('dzStatus').textContent"))
+
+    # 10-4 계정 목록이 없는 페이로드 → 0건 결과를 보여주지 않고 안내
+    empty_hash = lz_encode(json.dumps({"v": 1, "p": "threads", "me": "x"}, ensure_ascii=False))
+    ctx = app_ctx(empty_hash)
+    ok("계정 없음: 결과 숨김", q(ctx, "document.getElementById('results').hidden") is True)
+    ok("계정 없음: 안내", "계정 목록이 없습니다" in q(ctx, "document.getElementById('dzStatus').textContent"),
+       q(ctx, "document.getElementById('dzStatus').textContent"))
+
+    # 10-5 대용량(5,000+) 해시가 그대로 렌더되는지
+    fr = [["f%04d" % i, "팔로워%d" % i] for i in range(5000)]
+    fo = [["f%04d" % i, "이름%d" % i] for i in range(4500)] + [["g%04d" % i, ""] for i in range(500)]
+    big = lz_encode(json.dumps({"v": 1, "p": "instagram", "me": "big.account", "at": "2026-11-25T00:00:00Z",
+                                "fr": fr, "fo": fo, "lost": [["gone", "", ""]]}, ensure_ascii=False))
+    ok("대용량 해시 길이", len(big) > 30000, str(len(big)))
+    ctx = app_ctx(big)
+    ok("대용량: 결과 표시", q(ctx, "document.getElementById('results').hidden") is False)
+    ok("대용량: 팔로워 5,000", q(ctx, "document.getElementById('numFollowers').textContent") == "5,000",
+       q(ctx, "document.getElementById('numFollowers').textContent"))
+    ok("대용량: 팔로잉 5,000", q(ctx, "document.getElementById('numFollowing').textContent") == "5,000",
+       q(ctx, "document.getElementById('numFollowing').textContent"))
+    ok("대용량: 비맞팔 500", q(ctx, "document.getElementById('numNot').textContent") == "500",
+       q(ctx, "document.getElementById('numNot').textContent"))
+    q(ctx, "document.querySelectorAll('.tab')[1].click()")
+    drain(ctx)
+    ok("대용량: 비맞팔 탭 행 50개", q(ctx, "document.getElementById('tableBody').children.length") == 50,
+       str(q(ctx, "document.getElementById('tableBody').children.length")))
+    ok("대용량: 페이지네이션", q(ctx, "document.getElementById('pager').children.length") > 0)
+
+    # 10-6 같은 탭에서 해시만 바뀌어도 다시 렌더 (hashchange)
+    first = lz_encode(json.dumps({"v": 1, "p": "threads", "me": "first", "fr": [["a", ""]], "fo": [["b", ""]]}))
+    second = lz_encode(json.dumps({"v": 1, "p": "threads", "me": "second", "fr": [["z", ""]], "fo": [["y", ""]],
+                                   "lost": [["q", ""]]}, ensure_ascii=False))
+    ctx = app_ctx(first)
+    ok("첫 링크 렌더", "@first" in q(ctx, "document.getElementById('resultTitle').textContent"))
+    ctx.eval("location.hash = %s; __fireEvent('hashchange');" % json.dumps(second))
+    ok("해시 교체 후 재렌더", "@second" in q(ctx, "document.getElementById('resultTitle').textContent"),
+       q(ctx, "document.getElementById('resultTitle').textContent"))
+    ok("해시 교체 후 뒷삭 반영", q(ctx, "document.getElementById('numLost').textContent") == "1")
+
+    # 10-7 XSS: 핸들·이름이 텍스트로만 렌더
+    xss = lz_encode(json.dumps({"v": 1, "p": "threads", "me": "<img src=x onerror=window.__x=1>",
+                                "fr": [["<img src=x onerror=window.__x=2>", "<script>window.__x=3</script>"]],
+                                "fo": [["\"><svg/onload=window.__x=4>", "\" onmouseover=\"window.__x=5"]],
+                                "lost": [["javascript:alert(1)", ""]]}, ensure_ascii=False))
+    ctx = app_ctx(xss)
+    ok("XSS: script/onerror 미실행", q(ctx, "typeof window.__x === 'undefined'") is True)
+    ok("XSS: img/svg 주입 없음", q(ctx, "document.querySelectorAll('#tableBody img, #tableBody svg').length") == 0)
+    ok("XSS: 핸들이 텍스트로 보존", "javascript:alert(1)" in q(ctx, "document.getElementById('tableBody').textContent"))
+
+
+def test_warnings_and_snapshot_scope():
+    section("11. 경고 노출 · 스냅샷 계정 범위")
+    # 11-1 팔로잉 목록이 없는 파일 → 경고가 상태 문구에 남는지
+    ctx = app_ctx()
+    q(ctx, """
+      var followers = JSON.stringify([{title:'', string_list_data:[{value:'alice'}]}]);
+      function fakeFile(name, text) {
+        return { name: name, size: text.length, text: function(){ return Promise.resolve(text); },
+          slice: function(){ return { arrayBuffer: function(){ return Promise.resolve(new Uint8Array([123,34]).buffer); } }; } };
+      }
+      document.getElementById('dropzone').dispatch('drop', { dataTransfer: { files: [fakeFile('followers_1.json', followers)] } });
+    """)
+    drain(ctx)
+    status = q(ctx, "document.getElementById('dzStatus').textContent")
+    ok("팔로잉 누락 경고가 상태에 표시", "팔로잉 목록이 없어" in status, status)
+    ok("경고 상태 클래스", "warn" in str(q(ctx, "document.getElementById('dzStatus').className")),
+       str(q(ctx, "document.getElementById('dzStatus').className")))
+
+    # 11-2 같은 플랫폼·다른 계정 파일 → 스냅샷 diff 를 쓰지 않음
+    ctx = app_ctx()
+    q(ctx, """
+      var texts = {
+        followers_1: JSON.stringify([{title:'', string_list_data:[{value:'alice'}]},{title:'', string_list_data:[{value:'bob'}]}]),
+        following: JSON.stringify({relationships_following:[{title:'alice', string_list_data:[{value:'alice'}]}]}),
+        profile: JSON.stringify({profile:{username:'first.account'}})
+      };
+      function fakeFile(name, text) {
+        return { name: name, size: text.length, text: function(){ return Promise.resolve(text); },
+          slice: function(){ return { arrayBuffer: function(){ return Promise.resolve(new Uint8Array([123,34]).buffer); } }; } };
+      }
+      document.getElementById('dropzone').dispatch('drop', { dataTransfer: { files: [
+        fakeFile('followers_1.json', texts.followers_1), fakeFile('following.json', texts.following),
+        fakeFile('profile_information.json', texts.profile)] } });
+    """)
+    drain(ctx)
+    ok("첫 분석: 뒷삭 0", q(ctx, "document.getElementById('numLost').textContent") == "0",
+       q(ctx, "document.getElementById('numLost').textContent"))
+    ok("스냅샷 저장(첫 계정)", q(ctx, "!!localStorage.getItem('sur:snapshot:v1')") is True)
+    # 두 번째 계정 파일 (팔로워가 완전히 다름)
+    q(ctx, """
+      var f2 = JSON.stringify([{title:'', string_list_data:[{value:'zed'}]}]);
+      var g2 = JSON.stringify({relationships_following:[{title:'zed', string_list_data:[{value:'zed'}]}]});
+      var p2 = JSON.stringify({profile:{username:'second.account'}});
+      function f2file(name, text) {
+        return { name: name, size: text.length, text: function(){ return Promise.resolve(text); },
+          slice: function(){ return { arrayBuffer: function(){ return Promise.resolve(new Uint8Array([123,34]).buffer); } }; } };
+      }
+      document.getElementById('dropzone').dispatch('drop', { dataTransfer: { files: [
+        f2file('followers_1.json', f2), f2file('following.json', g2), f2file('profile_information.json', p2)] } });
+    """)
+    drain(ctx)
+    ok("다른 계정: 엉뚱한 뒷삭 없음", q(ctx, "document.getElementById('numLost').textContent") == "0",
+       q(ctx, "document.getElementById('numLost').textContent"))
+    ok("다른 계정: 제목 반영", "@second.account" in q(ctx, "document.getElementById('resultTitle').textContent"),
+       q(ctx, "document.getElementById('resultTitle').textContent"))
+
+    # 11-3 같은 계정으로 두 번 분석 → 팔로워에서 빠진 계정 1명이 "새로 뒷삭"으로 계산
+    ctx = app_ctx()
+    q(ctx, """
+      function mk(name, text) {
+        return { name: name, size: text.length, text: function(){ return Promise.resolve(text); },
+          slice: function(){ return { arrayBuffer: function(){ return Promise.resolve(new Uint8Array([123,34]).buffer); } }; } };
+      }
+      function drop(fr, fo, me) {
+        document.getElementById('dropzone').dispatch('drop', { dataTransfer: { files: [
+          mk('followers_1.json', JSON.stringify(fr)),
+          mk('following.json', JSON.stringify({relationships_following: fo})),
+          mk('profile_information.json', JSON.stringify({profile: {username: me}}))] } });
+      }
+      var A = [{title:'', string_list_data:[{value:'alice'}]}, {title:'', string_list_data:[{value:'bob'}]}];
+      var F = [{title:'alice', string_list_data:[{value:'alice'}]}, {title:'bob', string_list_data:[{value:'bob'}]},
+               {title:'carol', string_list_data:[{value:'carol'}]}];
+      drop(A, F, 'same.account');
+    """)
+    drain(ctx)
+    ok("같은 계정 1차: 뒷삭 0", q(ctx, "document.getElementById('numLost').textContent") == "0",
+       q(ctx, "document.getElementById('numLost').textContent"))
+    q(ctx, """
+      var A2 = [{title:'', string_list_data:[{value:'alice'}]}];
+      var F2 = [{title:'alice', string_list_data:[{value:'alice'}]},
+               {title:'bob', string_list_data:[{value:'bob'}]},
+               {title:'carol', string_list_data:[{value:'carol'}]}];
+      drop(A2, F2, 'same.account');
+    """)
+    drain(ctx)
+    ok("같은 계정 2차: 뒷삭 1(bob)", q(ctx, "document.getElementById('numLost').textContent") == "1",
+       q(ctx, "document.getElementById('numLost').textContent"))
+    ok("같은 계정 2차: 직전 스냅샷 표기", "직전 스냅샷" in q(ctx, "document.getElementById('resultMeta').textContent"),
+       q(ctx, "document.getElementById('resultMeta').textContent"))
+
+
 def main():
     print("sns-unfollower-radar 테스트 시작")
     test_syntax()
@@ -757,6 +1001,8 @@ def main():
     test_zip()
     test_app()
     test_coupang()
+    test_hash_robustness()
+    test_warnings_and_snapshot_scope()
     test_popup()
     test_background()
     test_popup_detection()

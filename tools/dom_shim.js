@@ -166,8 +166,20 @@
     addEventListener: function () {}
   };
 
-  globalThis.location = { hash: globalThis.__HASH__ || '', href: 'https://example.test/unfollower-report/', pathname: '/unfollower-report/' };
+  globalThis.location = { hash: globalThis.__HASH__ || '', search: globalThis.__SEARCH__ || '', href: 'https://example.test/unfollower-report/', pathname: '/unfollower-report/' };
   globalThis.window = globalThis;
+  globalThis.__listeners = Object.create(null);
+  globalThis.addEventListener = function (type, fn) {
+    (globalThis.__listeners[type] = globalThis.__listeners[type] || []).push(fn);
+  };
+  globalThis.removeEventListener = function (type, fn) {
+    const list = globalThis.__listeners[type] || [];
+    const i = list.indexOf(fn);
+    if (i >= 0) list.splice(i, 1);
+  };
+  globalThis.__fireEvent = function (type, ev) {
+    (globalThis.__listeners[type] || []).forEach(function (fn) { fn(ev || { type: type }); });
+  };
   globalThis.scrollTo = function () {};
   globalThis.localStorage = (function () {
     const store = Object.create(null);

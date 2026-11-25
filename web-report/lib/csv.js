@@ -5,9 +5,14 @@
 (function (root) {
   'use strict';
 
+  /**
+   * CSV 수식 삽입 방지 — 스프레드시트가 =/+/-/@ 로 시작하는 셀을 수식으로 실행하지 않도록
+   * 앞에 작은따옴표를 붙입니다. (핸들은 '@'로 시작하므로 대상에서 제외)
+   */
   function escapeCell(value) {
     if (value === null || value === undefined) return '';
     var s = String(value);
+    if (/^[=+\-\t\r]/.test(s)) s = "'" + s;
     if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   }

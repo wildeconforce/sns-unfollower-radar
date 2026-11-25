@@ -3,6 +3,7 @@
   'use strict';
 
   const U = window.SURUtil;
+  const DEFAULT_REPORT_URL = 'https://wildeconforce.kr/unfollower-report/';
   const state = {
     tabId: null,
     platform: null,
@@ -12,7 +13,7 @@
     query: '',
     sort: 'handle',
     scanning: false,
-    settings: { reportUrl: 'https://wildeconforce.kr/unfollower-report/' }
+    settings: { reportUrl: DEFAULT_REPORT_URL }
   };
 
   const $ = (id) => document.getElementById(id);
@@ -318,7 +319,9 @@
     el.list.innerHTML = '';
     el.emptyState.hidden = list.length > 0;
     const frag = document.createDocumentFragment();
-    list.forEach((acc) => {
+    // 계정이 수천 개일 때 팝업 DOM 이 무거워지지 않도록 앞부분만 그립니다.
+    const MAX_ROWS = 300;
+    list.slice(0, MAX_ROWS).forEach((acc) => {
       const row = document.createElement('div');
       row.className = 'row';
       row.setAttribute('role', 'listitem');
@@ -355,6 +358,12 @@
       frag.appendChild(row);
     });
     el.list.appendChild(frag);
+    if (list.length > MAX_ROWS) {
+      const more = document.createElement('p');
+      more.className = 'list-more';
+      more.textContent = (list.length - MAX_ROWS) + '명이 더 있습니다. ‘웹 리포트에서 크게 보기’로 전체를 확인하세요.';
+      el.list.appendChild(more);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -402,7 +411,9 @@
       lost: (r.lostFollowers || []).map((a) => [a.u, a.n || '', a.lastSeen || ''])
     };
     const hash = window.LZ.compressToJSON(payload);
-    const base = (state.settings.reportUrl || '').trim().replace(/#.*$/, '');
+    let base = (state.settings.reportUrl || '').trim().replace(/#.*$/, '');
+    // 설정이 비었거나 잘못된 주소면 기본 리포트 주소로 대체 (빈 주소로 탭을 열지 않도록)
+    if (!/^https?:\/\//i.test(base)) base = DEFAULT_REPORT_URL;
     return { url: base + '#report=' + hash, length: hash.length };
   }
 

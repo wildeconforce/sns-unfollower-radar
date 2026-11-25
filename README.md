@@ -158,8 +158,9 @@ const ADS_CONFIG = {
 
 - `linkUrl` — 파트너스 짧은 링크(`https://link.coupang.com/a/…`)로 교체 (현재 `YOUR_PARTNERS_ID` 자리표시자)
 - `iframeUrl` — 다이나믹 배너 주소를 넣으면 반응형 iframe으로, 비우면 추천 카드로 표시
-- `disclosureText` — 쿠팡파트너스 필수 대가성 문구. 카드에 항상 노출되며 지우면 안 됩니다.
+- `disclosureText` — 쿠팡파트너스 필수 대가성 문구. 카드에 항상 노출되며 지우지 마세요.
 - `enabled: false` 로 두면 두 위치 모두 숨김
+- 주소가 플레이스홀더이거나 `https:`가 아니면 **카드가 방문자에게 노출되지 않습니다**. 레이아웃 확인은 `…/unfollower-report/?coupang=preview` 로 하세요.
 
 ---
 
@@ -168,7 +169,7 @@ const ADS_CONFIG = {
 이 환경에는 Node.js가 없어 `node --check` 대신 **esprima 파서 + quickjs 엔진**으로 모든 JS를 검사합니다.
 
 ```bash
-# 전체 검사 + 테스트 (154개 항목)
+# 전체 검사 + 테스트 (204개 항목)
 python3 tools/run_tests.py
 
 # 구문만 빠르게 검사 (node --check 대체)
@@ -186,6 +187,11 @@ python3 tools/check_js.py extension/*.js extension/lib/*.js extension/platforms/
 6. **통합** — 팝업이 만든 `#report=` 링크를 웹 리포트가 같은 수치로 렌더하는지 확인
 7. **서비스 워커** — 스캔 오케스트레이션(정상/뒷삭 비교/오류/중단)을 메시지 시뮬레이션으로 검증
 8. **정적 검사** — HTML 태그 균형, id 참조, manifest·아이콘·CSS 무결성
+9. **해시·오류 처리** — 깨진/빈/대용량(5,000계정) `#report=` 링크, XSS 입력, CSV 수식 삽입, 스냅샷 계정 범위
+
+### 5-1. 실제 브라우저 검증 (선택)
+
+`tools/run_tests.py` 는 DOM 셰임 위에서 로직을 돌립니다. 실제 레이아웃(가로 넘침·스티키 헤더·탭 타깃 크기)까지 보려면 Chromium + Playwright 로 1440×900 / 390×844 / 360×640 / 430×932 뷰포트를 렌더해 확인합니다(이 저장소에는 포함되지 않는 일회성 점검 스크립트).
 
 `tools/`는 배포 ZIP에 포함하지 않아도 됩니다.
 
