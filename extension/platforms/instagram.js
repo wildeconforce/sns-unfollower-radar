@@ -16,6 +16,8 @@
 
   // API 한 페이지 50명 × 400 = 최대 2만 명. 넘으면 미완료로 표시됩니다.
   var MAX_PAGES = 400;
+  var ORIGIN = 'https://www.instagram.com';
+  var APP_ID = '936619743392459';
 
   var P = {
     id: 'instagram',
@@ -46,6 +48,29 @@
         if (d) return d[1];
       }
       return '';
+    },
+
+    /**
+     * 프로필에 표시된 팔로워/팔로잉 수 — 수집이 끝까지 됐는지 대조하는 기준입니다.
+     * 1순위 로그인 계정 정보 API, 2순위 프로필 화면의 숫자.
+     */
+    profileCounts: async function (me) {
+      var U = root.SURUtil;
+      var out = { followers: null, following: null };
+      var uid = U.readCookie('ds_user_id');
+      if (uid) {
+        var user = await U.loggedInUser(ORIGIN, uid, { 'x-ig-app-id': APP_ID, 'x-csrftoken': U.readCookie('csrftoken') || '' });
+        if (user && String(user.username || '').toLowerCase() === String(me || '').toLowerCase()) {
+          if (typeof user.follower_count === 'number') out.followers = { n: user.follower_count, exact: true };
+          if (typeof user.following_count === 'number') out.following = { n: user.following_count, exact: true };
+        }
+      }
+      for (var t = 0; t < 20 && (!out.followers || !out.following); t++) {
+        if (!out.followers) out.followers = domCount(me, 'followers');
+        if (!out.following) out.following = domCount(me, 'following');
+        if (!out.followers || !out.following) await U.sleep(250);
+      }
+      return out;
     },
 
     prepare: async function (kind, ctx) {
@@ -79,7 +104,7 @@
       if (!uid) throw new Error('로그인 세션(ds_user_id)을 찾지 못했습니다.');
       var csrf = ctx.readCookie('csrftoken') || '';
       await root.SURUtil.assertLoginMatches('https://www.instagram.com', uid,
-        { 'x-ig-app-id': '936619743392459', 'x-csrftoken': csrf }, ctx.me);
+        { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf }, ctx.me);
       var accounts = [];
       var maxId = null;
       var pages = 0;
@@ -87,11 +112,13 @@
 
       while (pages < MAX_PAGES) {
         if (ctx.shouldStop()) throw new Error('STOPPED');
-        var url = 'https://www.instagram.com/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50';
+        // 웹 클라이언트와 같은 search_surface 를 붙입니다. (없으면 팔로워 첫 페이지만 짧게 오는 경우가 있음)
+        var url = ORIGIN + '/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50' +
+          (kind === 'followers' ? '&search_surface=follow_list_page' : '');
         if (maxId) url += '&max_id=' + encodeURIComponent(maxId);
         var json = await ctx.fetchJson(url, {
           headers: {
-            'x-ig-app-id': '936619743392459',
+            'x-ig-app-id': APP_ID,
             'x-csrftoken': csrf,
             'x-ig-www-claim': ctx.readCookie('ig_did') ? '0' : '0'
           },
@@ -107,7 +134,8 @@
         ctx.progress(kind, accounts.length, 'API');
         pages++;
         maxId = json.next_max_id || null;
-        if (!maxId) { complete = true; break; }
+        // big_list 인데 다음 페이지 표시가 없으면 목록이 잘린 것입니다.
+        if (!maxId) { complete = json.big_list !== true; break; }
         await ctx.delay();
       }
       return { accounts: accounts, complete: complete, pageCount: pages };
@@ -134,12 +162,27 @@
         collect: collect,
         onBatch: function (added, total) { ctx.progress(kind, total, 'DOM'); accounts = accounts.concat(added); },
         shouldStop: ctx.shouldStop,
+        onHidden: ctx.onHidden,
         maxRounds: 800,
         settleRounds: 5
       });
-      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds };
+      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds, hidden: res.hidden };
     }
   };
+
+  /** 프로필 헤더의 팔로워/팔로잉 링크 숫자. span[title] 에는 줄이지 않은 정확한 수가 들어 있습니다. */
+  function domCount(me, kind) {
+    var U = root.SURUtil;
+    var a = document.querySelector('a[href="/' + me + '/' + kind + '/"]') ||
+      document.querySelector('a[href$="/' + kind + '/"]');
+    if (!a) return null;
+    var titled = a.querySelector('span[title]');
+    if (titled) {
+      var exact = U.parseCount(titled.getAttribute('title'));
+      if (exact) return exact;
+    }
+    return U.parseCount(a.textContent);
+  }
 
   root.__SUR_PLATFORMS__ = root.__SUR_PLATFORMS__ || {};
   root.__SUR_PLATFORMS__.instagram = P;

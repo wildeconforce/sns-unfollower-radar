@@ -102,9 +102,10 @@
 
   /**
    * 목록 끝까지 스크롤하며 새로 나타난 계정을 콜백합니다.
-   * @param {{root:Element, onBatch:Function, shouldStop:Function, maxRounds?:number, settleRounds?:number, minIdleMs?:number, delayMin?:number, delayMax?:number}} o
-   * @returns {{rounds:number, total:number, hitMax:boolean, stopped:boolean}}
-   *   hitMax 가 true 면 목록 끝을 확인하지 못하고 라운드 상한에서 멈춘 것입니다(= 미완료).
+   * @param {{root:Element, onBatch:Function, shouldStop:Function, onHidden?:Function, maxRounds?:number, settleRounds?:number, minIdleMs?:number, maxHiddenMs?:number, delayMin?:number, delayMax?:number}} o
+   * @returns {{rounds:number, total:number, hitMax:boolean, stopped:boolean, hidden:boolean}}
+   *   hitMax 가 true 면 목록 끝을 확인하지 못하고 멈춘 것입니다(= 미완료).
+   *   hidden 은 탭이 화면에 보이지 않아(백그라운드·최소화) 목록이 더 로드되지 않은 경우입니다.
    */
   async function scrollToEnd(o) {
     var root = o.root || document.scrollingElement || document.documentElement;
@@ -123,6 +124,16 @@
     var lastChange = Date.now();
     var settled = false;
     var stopped = false;
+    // 탭이 가려져 있으면 브라우저가 지연 로딩을 멈춥니다. 그동안은 "끝"으로 세지 않고,
+    // 너무 오래 가려져 있으면 미완료로 끝냅니다.
+    var maxHiddenMs = typeof o.maxHiddenMs === 'number' ? o.maxHiddenMs : 90000;
+    var hiddenSince = 0;
+    var hiddenOut = false;
+    function scrollHeightNow() {
+      if (!isDoc) return root.scrollHeight;
+      var se = document.scrollingElement || document.documentElement;
+      return Math.max(se ? se.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+    }
 
     function push(items) {
       var added = [];
@@ -143,9 +154,11 @@
       if (o.shouldStop && o.shouldStop()) { stopped = true; break; }
       rounds++;
 
-      var before = isDoc ? (window.scrollY || document.body.scrollHeight) : root.scrollTop;
-      var heightBefore = isDoc ? document.body.scrollHeight : root.scrollHeight;
-      var step = isDoc ? window.innerHeight * 0.85 : Math.max(200, root.clientHeight * 0.85);
+      var before = isDoc ? window.scrollY : root.scrollTop;
+      var heightBefore = scrollHeightNow();
+      // 창 높이가 0으로 잡히는 경우(가려진 창)에도 실제로 내려가도록 최소 이동량을 둡니다.
+      var viewH = window.innerHeight || document.documentElement.clientHeight || 800;
+      var step = isDoc ? Math.max(300, viewH * 0.85) : Math.max(200, root.clientHeight * 0.85);
       if (isDoc) {
         window.scrollBy(0, step);
       } else {
@@ -155,16 +168,25 @@
       if (o.shouldStop && o.shouldStop()) { stopped = true; break; }
 
       var added = push(o.collect());
-      var heightAfter = isDoc ? document.body.scrollHeight : root.scrollHeight;
+      var heightAfter = scrollHeightNow();
       var moved = isDoc ? (window.scrollY > before + 10) : (root.scrollTop > before + 10);
       // 스크롤 이동 · 새 계정 · 높이 변화 중 하나라도 있으면 아직 로딩 중일 수 있습니다.
       var grew = heightAfter > heightBefore + 10 || moved || heightAfter > lastHeight + 10;
 
+      if (document.hidden && !added) {
+        if (!hiddenSince) { hiddenSince = Date.now(); if (o.onHidden) o.onHidden(); }
+        if (Date.now() - hiddenSince >= maxHiddenMs) { hiddenOut = true; break; }
+        stable = 0;
+        lastChange = Date.now();
+        lastHeight = heightAfter;
+        continue;
+      }
+      hiddenSince = 0;
       if (!added && !grew) {
         stable++;
         // 멈춘 지연 로딩을 다시 깨우기 위해 살짝 올렸다가 끝으로 내립니다.
         if (stable % 2 === 0) {
-          if (isDoc) { window.scrollBy(0, -200); window.scrollTo(0, document.body.scrollHeight); }
+          if (isDoc) { window.scrollBy(0, -200); window.scrollTo(0, scrollHeightNow()); }
           else { root.scrollTop = Math.max(0, root.scrollTop - 200); root.scrollTop = root.scrollHeight; }
         }
       } else {
@@ -179,7 +201,8 @@
       rounds: rounds,
       total: Object.keys(known).length,
       hitMax: !settled && !stopped,
-      stopped: stopped
+      stopped: stopped,
+      hidden: hiddenOut
     };
   }
 

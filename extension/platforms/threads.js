@@ -55,6 +55,25 @@
       return '';
     },
 
+    /**
+     * 프로필의 "팔로워 N명" 숫자. Threads 프로필에는 팔로잉 수가 없어 팔로워만 대조합니다.
+     */
+    profileCounts: async function (me) {
+      var U = root.SURUtil;
+      for (var t = 0; t < 20; t++) {
+        var nodes = document.querySelectorAll('a, span, div[role="button"]');
+        for (var i = 0; i < nodes.length; i++) {
+          var txt = String(nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+          if (txt.length > 30) continue;
+          var m = /^팔로워\s*(.+?)\s*명$/.exec(txt) || /^(.+?)\s+followers?$/i.exec(txt);
+          var c = m ? U.parseCount(m[1]) : null;
+          if (c) return { followers: c, following: null };
+        }
+        await U.sleep(250);
+      }
+      return { followers: null, following: null };
+    },
+
     /** 팔로워/팔로잉 모달 열기 */
     prepare: async function (kind, ctx) {
       var D = root.SURDOM;
@@ -145,10 +164,11 @@
         collect: collect,
         onBatch: function (added, total) { ctx.progress(kind, total, 'DOM'); accounts = accounts.concat(added); },
         shouldStop: ctx.shouldStop,
+        onHidden: ctx.onHidden,
         maxRounds: 600,
         settleRounds: 5
       });
-      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds };
+      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds, hidden: res.hidden };
     }
   };
 

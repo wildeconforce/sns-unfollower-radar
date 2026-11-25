@@ -46,6 +46,19 @@
       return '';
     },
 
+    /** 프로필 헤더의 팔로워/팔로잉 링크 숫자 (목록 페이지에는 숫자가 없어 프로필에서 읽습니다) */
+    profileCounts: async function (me) {
+      var U = root.SURUtil;
+      var out = { followers: null, following: null };
+      var base = '/' + String(me || '');
+      for (var t = 0; t < 40 && (!out.followers || !out.following); t++) {
+        if (!out.followers) out.followers = linkCount([base + '/verified_followers', base + '/followers']);
+        if (!out.following) out.following = linkCount([base + '/following']);
+        if (!out.followers || !out.following) await U.sleep(250);
+      }
+      return out;
+    },
+
     prepare: async function (kind, ctx) {
       // 목록은 페이지 자체이므로 별도 모달을 열 필요 없음.
       var D = root.SURDOM;
@@ -62,7 +75,9 @@
       function collect() {
         var out = [];
         var seen = Object.create(null);
-        var cells = document.querySelectorAll('[data-testid="UserCell"]');
+        // 오른쪽 "팔로우 추천" 칸에도 UserCell 이 있으므로 본문 열에서만 읽습니다.
+        var scope = document.querySelector('[data-testid="primaryColumn"]') || document;
+        var cells = scope.querySelectorAll('[data-testid="UserCell"]');
         for (var i = 0; i < cells.length; i++) {
           var cell = cells[i];
           var link = cell.querySelector('a[href^="/"][role="link"], a[href^="/"]');
@@ -85,6 +100,7 @@
         collect: collect,
         onBatch: function (added, total) { ctx.progress(kind, total, 'DOM'); accounts = accounts.concat(added); },
         shouldStop: ctx.shouldStop,
+        onHidden: ctx.onHidden,
         maxRounds: 1200,
         settleRounds: 6,
         delayMin: 700,
@@ -96,9 +112,21 @@
         var empty = D.normText(document.body ? document.body.innerText : '').slice(0, 120);
         throw new Error('목록을 읽지 못했습니다. 로그인 상태와 페이지를 확인해 주세요. (' + empty + ')');
       }
-      return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds };
+      return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds, hidden: res.hidden };
     }
   };
+
+  function linkCount(hrefs) {
+    for (var i = 0; i < hrefs.length; i++) {
+      var links = document.querySelectorAll('a[href]');
+      for (var j = 0; j < links.length; j++) {
+        if ((links[j].getAttribute('href') || '').toLowerCase() !== hrefs[i].toLowerCase()) continue;
+        var c = root.SURUtil.parseCount(links[j].textContent);
+        if (c) return c;
+      }
+    }
+    return null;
+  }
 
   root.__SUR_PLATFORMS__ = root.__SUR_PLATFORMS__ || {};
   root.__SUR_PLATFORMS__.x = P;

@@ -193,20 +193,52 @@
   }
 
   /**
-   * (베스트 에포트) 로그인된 계정의 핸들을 확인합니다.
+   * (베스트 에포트) 로그인된 계정의 사용자 정보(핸들·팔로워/팔로잉 수)를 가져옵니다.
    * Instagram/Threads 의 목록 API 는 입력한 핸들이 아니라 "로그인된 계정"의 목록을 돌려주므로,
-   * 둘이 다르면 남의 이름표가 붙은 결과가 저장됩니다. 확인에 실패하면 빈 문자열을 돌려주고 진행합니다.
+   * 둘이 다르면 남의 이름표가 붙은 결과가 저장됩니다. 확인에 실패하면 빈 객체를 돌려주고 진행합니다.
    */
-  async function loggedInHandle(origin, uid, headers) {
+  async function loggedInUser(origin, uid, headers) {
     var cacheKey = '__SUR_LOGIN_' + uid;
-    if (typeof root[cacheKey] === 'string') return root[cacheKey];
-    var handle = '';
+    if (root[cacheKey] && typeof root[cacheKey] === 'object') return root[cacheKey];
+    var user = {};
     try {
       var json = await fetchJson(origin + '/api/v1/users/' + encodeURIComponent(uid) + '/info/', { headers: headers, retries: 0 });
-      handle = String((json && json.user && json.user.username) || '');
-    } catch (e) { handle = ''; }
-    root[cacheKey] = handle;
-    return handle;
+      user = (json && json.user) || {};
+    } catch (e) { user = {}; }
+    root[cacheKey] = user;
+    return user;
+  }
+
+  async function loggedInHandle(origin, uid, headers) {
+    var user = await loggedInUser(origin, uid, headers);
+    return String(user.username || '');
+  }
+
+  /**
+   * 화면에 표시된 숫자를 읽습니다. "1,234" → 정확, "1.2K"·"1.2만"·"3천" → 근사(하한값).
+   * @returns {{n:number, exact:boolean}|null}
+   */
+  function parseCount(text) {
+    var m = /(\d[\d,]*(?:\.\d+)?)\s*(천|만|억|[KkMmBb](?![A-Za-z]))?/.exec(String(text || ''));
+    if (!m) return null;
+    var num = m[1].replace(/,/g, '');
+    var v = parseFloat(num);
+    if (isNaN(v)) return null;
+    var unit = { '천': 1e3, '만': 1e4, '억': 1e8, k: 1e3, m: 1e6, b: 1e9 }[String(m[2] || '').toLowerCase()];
+    if (!unit) return num.indexOf('.') === -1 ? { n: Math.round(v), exact: true } : null;
+    // 표시가 반올림됐을 수 있으므로 마지막 자릿수의 절반을 뺀 값을 하한으로 씁니다.
+    var dot = num.indexOf('.');
+    var half = 0.5 * Math.pow(10, dot === -1 ? 0 : -(num.length - dot - 1));
+    return { n: Math.max(0, Math.floor((v - half) * unit)), exact: false };
+  }
+
+  // 프로필 숫자 대비 이 비율 이상 모여야 "완료"로 인정합니다.
+  var EXPECTED_RATIO = 0.95;
+
+  /** 수집 수가 프로필 숫자의 95% 이상인지. 숫자를 모르면 true(판단 불가 → 다른 검사에 맡김) */
+  function meetsExpected(collected, expected) {
+    if (!expected || typeof expected.n !== 'number' || expected.n <= 0) return true;
+    return collected >= Math.floor(expected.n * EXPECTED_RATIO);
   }
 
   /** 로그인 계정과 입력 핸들이 다르면 fatal 오류(DOM 폴백 없이 중단)를 던집니다 */
@@ -248,7 +280,10 @@
     readCookie: readCookie,
     findByText: findByText,
     isActionButton: isActionButton,
+    loggedInUser: loggedInUser,
     loggedInHandle: loggedInHandle,
+    parseCount: parseCount,
+    meetsExpected: meetsExpected,
     assertLoginMatches: assertLoginMatches,
     pick: pick
   };

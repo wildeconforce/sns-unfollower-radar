@@ -20,13 +20,25 @@ const X_FOLLOWERS = mk('f', 40);
 const X_FOLLOWING = X_FOLLOWERS.slice(0, 20).concat(mk('g', 10));   // 맞팔 20, 비맞팔 10, 상대만 20
 
 // 목 페이지 동작을 바꾸는 스위치
-const mock = { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 0, stallMs: 0 };
+// profile: null 이면 목록 길이대로 프로필 숫자를 보여 주고, 'none' 이면 숫자를 숨깁니다(읽기 실패 상황).
+const mock = { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 0, stallMs: 0, profile: null };
+
+function xProfile() {
+  if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
+  const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
+  return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+  <div data-testid="primaryColumn">
+    <a href="/testme/following"><span>${p.following}</span> <span>Following</span></a>
+    <a href="/testme/verified_followers"><span>${p.followers}</span> <span>Followers</span></a>
+  </div></body></html>`;
+}
 
 function xPage(list, stallAt, stallMs) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>X</title><style>
   body{margin:0;font:14px sans-serif} .c{height:70px;border-bottom:1px solid #ddd}</style></head><body>
   <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
-  <div id="list"></div>
+  <div data-testid="primaryColumn"><div id="list"></div></div>
+  <div data-testid="sidebarColumn"><div data-testid="UserCell"><a role="link" href="/sidebarguy">@sidebarguy</a></div></div>
   <script>
     var ALL = ${JSON.stringify(list)}, shown = 0, stallAt = ${stallAt}, stalledUntil = 0;
     function more() {
@@ -88,6 +100,7 @@ function threadsPage() {
     const p = new URL(route.request().url()).pathname;
     if (p === '/testme/followers') return route.fulfill({ contentType: HTML, body: xPage(mock.followers, mock.stallAt, mock.stallMs) });
     if (p === '/testme/following') return route.fulfill({ contentType: HTML, body: xPage(mock.following, 0, 0) });
+    if (p === '/testme') return route.fulfill({ contentType: HTML, body: xProfile() });
     return route.fulfill({ contentType: HTML, body: '<html><body>x</body></html>' });
   });
   await ctx.route('https://www.threads.com/**', (route) => {
@@ -124,19 +137,22 @@ function threadsPage() {
   const c = r.result.counts;
   ok('집계 정확', c.followers === 40 && c.following === 30 && c.mutual === 20 && c.notFollowingBack === 10 && c.fans === 20, c);
   ok('완료·뒷삭 0·스냅샷 40', r.result.partial === false && r.result.lostFollowers.length === 0 && snapN(r) === 40);
+  ok('프로필 숫자 읽음 (40/30)', r.result.expected && r.result.expected.followers && r.result.expected.followers.n === 40 &&
+    r.result.expected.following && r.result.expected.following.n === 30, r.result.expected);
+  ok('오른쪽 추천 칸 계정은 수집 안 함', !r.result.followers.some((a) => a.u === 'sidebarguy'));
 
   Object.assign(mock, { stallAt: 20, stallMs: 5000 });
   r = await scan(x, 'x', 'testme', 'X-2 로딩이 5초 멈췄다 재개');
   ok('짧은 멈춤은 기다려서 40명 모두 수집', r.result.counts.followers === 40, r.result.counts);
   ok('가짜 뒷삭 없음', r.result.lostFollowers.length === 0 && !r.result.suspect);
 
-  Object.assign(mock, { stallAt: 20, stallMs: 60000 });
-  r = await scan(x, 'x', 'testme', 'X-3 로딩이 20명에서 완전히 멈춤');
+  Object.assign(mock, { stallAt: 20, stallMs: 60000, profile: 'none' });
+  r = await scan(x, 'x', 'testme', 'X-3 로딩이 20명에서 완전히 멈춤 (프로필 숫자 모름)');
   ok('급감 의심으로 표시', r.result.suspect === true && r.result.lostFollowers.length === 20, { suspect: r.result.suspect, lost: r.result.lostFollowers.length });
   ok('스냅샷은 그대로 40명', snapN(r) === 40, snapN(r));
   ok('안내 문구', r.state.notes.some((n) => n.indexOf('수집 누락일 수 있어') !== -1), r.state.notes);
 
-  Object.assign(mock, { stallAt: 0, stallMs: 0 });
+  Object.assign(mock, { stallAt: 0, stallMs: 0, profile: null });
   r = await scan(x, 'x', 'testme', 'X-4 다시 정상 스캔');
   ok('정상 복귀: 뒷삭 0, 의심 해제', r.result.lostFollowers.length === 0 && !r.result.suspect && snapN(r) === 40);
 
@@ -152,6 +168,16 @@ function threadsPage() {
   ok('오류 + 부분 수집', r.state.status === 'error' && r.result.partial === true);
   ok('부분 수집에서는 뒷삭 비교 안 함', r.result.lostFollowers.length === 0, r.result.lostFollowers.length);
   ok('스냅샷 유지', snapN(r) === 20, snapN(r));
+
+  Object.assign(mock, { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 18, stallMs: 600000 });
+  r = await scan(x, 'x', 'testme', 'X-8 프로필 40명인데 18명에서 멈춤');
+  ok('프로필 숫자 미달 → 부분 수집', r.result.partial === true && r.result.complete.followers === false, { partial: r.result.partial, complete: r.result.complete });
+  ok('뒷삭 비교 안 함·스냅샷 유지', r.result.lostFollowers.length === 0 && snapN(r) === 20, { lost: r.result.lostFollowers.length, snap: snapN(r) });
+  ok('미달 안내 문구', r.state.notes.some((n) => n.indexOf('40명 중 18명만') !== -1), r.state.notes);
+
+  Object.assign(mock, { stallAt: 0, stallMs: 0 });
+  r = await scan(x, 'x', 'testme', 'X-9 끝까지 수집');
+  ok('완료로 복귀', r.result.partial === false && r.result.counts.followers === 40, { partial: r.result.partial, counts: r.result.counts });
   await x.close();
 
   // ------------------------------------------------------------------ Threads (API 500 → 화면 수집)
@@ -161,6 +187,7 @@ function threadsPage() {
   ok('완료', r.state.status === 'done' && r.result && r.result.partial === false, r.state);
   if (r.result) {
     ok('팔로워 30 / 팔로잉 25', r.result.counts.followers === 30 && r.result.counts.following === 25, r.result.counts);
+    ok('프로필 팔로워 숫자 읽음 (30)', r.result.expected && r.result.expected.followers && r.result.expected.followers.n === 30, r.result.expected);
     ok('팔로잉 탭으로 전환됨', r.result.following.every((a) => a.u.indexOf('tg') === 0), r.result.following.slice(0, 3));
   }
   ok('행의 “팔로잉” 버튼은 누르지 않음', (await t.evaluate(() => window.__rowButtonClicks)) === 0);

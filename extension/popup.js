@@ -287,7 +287,13 @@
     const prev = result.prevScannedAt ? ' · 직전 스캔 ' + U.elapsedLabel(result.prevScannedAt) : ' · 첫 스캔';
     el.resultMeta.textContent = '@' + result.me + ' · ' + U.formatDateTime(result.scannedAt) + prev;
     if (result.partial) {
-      showNotice('부분 수집 결과입니다. 일부 계정이 빠졌을 수 있어 뒷삭 비교는 건너뛰었고, 스냅샷(비교 기준)도 갱신되지 않았습니다.', '');
+      const short = ['followers', 'following'].filter((k) => {
+        const exp = result.expected && result.expected[k];
+        return exp && !U.meetsExpected((result.counts && result.counts[k]) || 0, exp);
+      }).map((k) => (k === 'followers' ? '팔로워' : '팔로잉') + ' ' + U.formatNumber(result.counts[k] || 0) + '/' +
+        U.formatNumber(result.expected[k].n) + '명');
+      showNotice('부분 수집 결과입니다' + (short.length ? '(' + short.join(', ') + ')' : '') +
+        '. 일부 계정이 빠졌을 수 있어 비맞팔 수도 정확하지 않을 수 있고, 뒷삭 비교는 건너뛰었으며 스냅샷(비교 기준)도 갱신되지 않았습니다.', '');
     } else if (result.suspect) {
       showNotice('확인 필요: 팔로워가 한 번에 ' + lostCount + '명 줄었습니다. 수집 누락일 수 있으니 다시 스캔해 주세요. 같은 결과가 나오면 확정됩니다.', '');
     } else if (/^(부분 수집|확인 필요)/.test(el.notice.textContent)) {

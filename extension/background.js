@@ -64,6 +64,7 @@ function persistSession() {
     kindIndex: session.kindIndex,
     kinds: session.kinds,
     collected: session.collected,
+    expected: session.expected,
     method: session.method,
     completed: session.completed,
     notes: session.notes,
@@ -99,6 +100,7 @@ function publicState() {
     phase: session.phase,
     kind: session.kinds[session.kindIndex] || '',
     counts: session.collected,
+    expected: session.expected || {},
     message: session.message || '',
     error: session.error || '',
     notes: session.notes || [],
@@ -153,7 +155,10 @@ async function waitForTabComplete(tabId, timeoutMs) {
 }
 
 async function ensurePage(s, kind) {
-  const target = U.listUrl(s.platform, kind, s.me);
+  await ensureUrl(s, U.listUrl(s.platform, kind, s.me));
+}
+
+async function ensureUrl(s, target) {
   if (!target) throw new Error('대상 URL을 만들 수 없습니다. 계정 핸들을 확인해 주세요.');
   const tab = await getTab(s.tabId);
   if (!tab) throw new Error('대상 탭을 찾을 수 없습니다.');
@@ -169,6 +174,44 @@ async function ensurePage(s, kind) {
 }
 
 // ---------------------------------------------------------------------------
+// 프로필 숫자 읽기 — 수집이 끝까지 됐는지 대조하는 기준
+// ---------------------------------------------------------------------------
+/** @returns {Promise<{followers:{n:number,exact:boolean}|null, following:{n:number,exact:boolean}|null}>} */
+async function probeCounts(s) {
+  const none = { followers: null, following: null };
+  try {
+    s.phase = 'probe';
+    s.message = '프로필의 팔로워/팔로잉 수를 확인하는 중…';
+    persistSession();
+    broadcast();
+    await ensureUrl(s, U.profileUrl(s.platform, s.me));
+    await chrome.scripting.executeScript({
+      target: { tabId: s.tabId },
+      world: 'MAIN',
+      files: ['lib/util.js', 'platforms/' + s.platform + '.js']
+    });
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: s.tabId },
+      world: 'MAIN',
+      func: async (platform, me) => {
+        const P = (window.__SUR_PLATFORMS__ || {})[platform];
+        if (!P || typeof P.profileCounts !== 'function') return null;
+        try { return await P.profileCounts(me); } catch (e) { return null; }
+      },
+      args: [s.platform, s.me]
+    });
+    const r = out && out[0] && out[0].result;
+    return r ? { followers: r.followers || null, following: r.following || null } : none;
+  } catch (e) {
+    return none;
+  }
+}
+
+function kindLabel(kind) {
+  return kind === 'followers' ? '팔로워' : '팔로잉';
+}
+
+// ---------------------------------------------------------------------------
 // 주입
 // ---------------------------------------------------------------------------
 async function injectCollector(s, kind) {
@@ -178,6 +221,7 @@ async function injectCollector(s, kind) {
     kind: kind,
     me: s.me,
     runId: s.runId,
+    expected: (s.expected && s.expected[kind]) || null,
     delayMin: Math.max(300, Number(settings.delayMin) || 800),
     delayMax: Math.max(400, Number(settings.delayMax) || 1500)
   };
@@ -245,6 +289,7 @@ async function runScan(tabId, platform, me) {
     status: 'running',
     phase: 'starting',
     collected: { followers: 0, following: 0 },
+    expected: { followers: null, following: null },
     method: {},
     completed: {},
     notes: [],
@@ -254,6 +299,7 @@ async function runScan(tabId, platform, me) {
   broadcast();
 
   try {
+    session.expected = await probeCounts(session);
     for (let i = 0; i < session.kinds.length; i++) {
       const kind = session.kinds[i];
       session.kindIndex = i;
@@ -280,6 +326,14 @@ async function runScan(tabId, platform, me) {
       session.method[kind] = res.method || '';
       session.completed[kind] = res.complete !== false;
       if (res.notes && res.notes.length) session.notes = session.notes.concat(res.notes);
+      // 프로필 숫자보다 한참 적게 모였으면 목록 끝에 닿지 못한 것입니다. (빠진 계정이 "뒷삭"으로 잡히지 않도록)
+      const exp = session.expected[kind];
+      const got = CMP.toAccountList(session.data[kind]).length;
+      if (exp && !U.meetsExpected(got, exp)) {
+        session.completed[kind] = false;
+        session.notes = session.notes.concat(['프로필의 ' + kindLabel(kind) + ' ' + (exp.exact ? '' : '약 ') +
+          U.formatNumber(exp.n) + '명 중 ' + U.formatNumber(got) + '명만 수집했습니다. 목록을 끝까지 읽지 못해 미완료로 처리합니다.']);
+      }
     }
 
     if (session.status !== 'stopped') session.status = 'done';
@@ -375,6 +429,7 @@ async function finalize(isError) {
     followers: data.followers,
     following: data.following,
     method: s.method,
+    expected: s.expected || {},
     complete: s.completed,
     notes: s.notes,
     partial: isPartial,
