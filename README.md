@@ -105,6 +105,11 @@ sns-unfollower-radar/
 - **중단 버튼** — 수집 즉시 정지, 이미 모은 부분만 결과로 표시
 - **2분 무응답 워치독** — 페이지가 멈추면 자동 종료
 - 목록이 비정상으로 적으면 오류를 띄우고 스냅샷을 갱신하지 않음
+- **부분 수집이면 뒷삭 비교를 하지 않음** — 오류·중단·미완료 수집에서는 “빠진 계정”이 수집 누락인지 실제 뒷삭인지 구분할 수 없기 때문
+- **급감 확인** — 직전 대비 팔로워가 한 번에 10명 이상이면서 10% 이상 줄면 “확인 필요”로 표시하고 스냅샷을 유지. 다시 스캔해 비슷한 수가 나오면 그때 확정
+- **목록 끝 판정** — 스크롤해도 변화가 없는 상태가 8초 이상 이어져야 끝으로 보고, 라운드 상한에서 멈추면 미완료로 처리
+- 팔로워와 팔로잉이 똑같은 목록으로 수집되면(목록 전환 실패) 미완료로 처리
+- Instagram·Threads는 로그인된 계정과 입력한 핸들이 다르면 스캔을 중단 (확인 요청이 실패하면 그대로 진행)
 
 ---
 
@@ -116,16 +121,17 @@ sns-unfollower-radar/
 
 - **GitHub Pages**: 저장소에 `web-report/` 내용을 올리고 Pages 활성화
 - **Cloudflare Pages / Netlify / Vercel**: 루트 디렉터리를 `web-report`로 지정 (빌드 명령 없음)
-- **자체 도메인**: 예) `wildeconforce.kr/unfollower-report/` 에 업로드
+- **자체 도메인**: 예) `www.wildeconforce.com/unfollower-report` 에 업로드
 - 올린 뒤 확장프로그램 **설정 → 리포트 도메인 URL**을 같은 주소로 바꾸면 “크게 보기”가 연결됩니다.
+- `index.html`·`privacy.html`·`404.html`의 스크립트·스타일 경로는 현재 배포 위치에 맞춰 **`/unfollower-report/`로 시작하는 절대 경로**입니다. 다른 경로에 올리려면 이 접두어를 함께 바꿔야 합니다(파일을 더블클릭해 여는 방식으로는 동작하지 않습니다).
 
 ### 4-2. 기능
 
 | 기능 | 설명 |
 |---|---|
-| `#report=` 수신 | 확장프로그램이 압축(LZ-string, URI-safe)해 붙인 데이터를 즉시 해석 |
+| `#report=` 수신 | 확장프로그램이 압축(LZ-string, URI-safe)해 붙인 데이터를 즉시 해석하고, 렌더 후 주소창에서 지움 |
 | 파일 드래그&드롭 | Meta(Instagram·Facebook)·X의 “내 정보 다운로드” **ZIP 그대로** 지원 |
-| ZIP 내부 파싱 | 중앙 디렉터리만 읽고 필요한 `followers*.json`, `following*.json`, `follower.js` 등만 추출 |
+| ZIP 내부 파싱 | 중앙 디렉터리만 읽고 필요한 `followers*.json`, `following*.json`, `follower.js` 등만 추출. 32MB 이상은 파일 전체를 메모리에 올리지 않고 필요한 구간만 읽음 (4GB 초과 ZIP64는 미지원) |
 | 스냅샷 비교 | 브라우저 `localStorage`에 직전 분석을 저장 → 다음 분석에서 “새로 뒷삭” 계산 |
 | 검색·정렬·페이지 | 50/100/200개 단위, 핸들·이름 정렬 |
 | CSV | 4개 그룹 전체를 Excel 호환(UTF-8 BOM) CSV로 내려받기 |
@@ -169,8 +175,11 @@ const ADS_CONFIG = {
 이 환경에는 Node.js가 없어 `node --check` 대신 **esprima 파서 + quickjs 엔진**으로 모든 JS를 검사합니다.
 
 ```bash
+# 준비 (시스템 파이썬에서 설치가 실패하면 가상환경을 쓰세요)
+python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt
+
 # 전체 검사 + 테스트 (204개 항목)
-python3 tools/run_tests.py
+.venv/bin/python tools/run_tests.py
 
 # 구문만 빠르게 검사 (node --check 대체)
 python3 tools/check_js.py extension/*.js extension/lib/*.js extension/platforms/*.js \
@@ -192,6 +201,19 @@ python3 tools/check_js.py extension/*.js extension/lib/*.js extension/platforms/
 ### 5-1. 실제 브라우저 검증 (선택)
 
 `tools/run_tests.py` 는 DOM 셰임 위에서 로직을 돌립니다. 실제 레이아웃(가로 넘침·스티키 헤더·탭 타깃 크기)까지 보려면 Chromium + Playwright 로 1440×900 / 390×844 / 360×640 / 430×932 뷰포트를 렌더해 확인합니다(이 저장소에는 포함되지 않는 일회성 점검 스크립트).
+
+### 5-2. 브라우저 E2E (`tools/e2e/`)
+
+Node.js + Playwright + Chromium 이 있는 환경에서 실행합니다.
+
+```bash
+node tools/e2e/extension.e2e.js   # 확장을 실제 Chromium 에 로드해 스캔 (약 5분)
+node tools/e2e/web.e2e.js         # 웹 리포트를 배포 경로 그대로 띄워 검증
+```
+
+- `extension.e2e.js` — x.com·threads.com 을 목(mock) 페이지로 바꿔 실제 서비스 워커·주입 스크립트로 스캔합니다. 로딩이 잠깐 멈췄다 재개되는 경우, 완전히 멈추는 경우(급감 확인), 실제로 줄어든 경우(2회차 확정), 부분 수집, Threads 팔로워/팔로잉 탭 전환을 검증합니다.
+- `web.e2e.js` — `#report=` 링크 렌더와 주소창 정리, 악성 링크, 5,000계정 링크, Instagram ZIP(threads 폴더 포함·HTML 형식·구간 읽기)을 검증합니다.
+- 목 페이지는 실제 SNS 화면 구조를 단순화한 것입니다. 실제 사이트에서의 동작은 로그인된 브라우저에서 따로 확인해야 합니다.
 
 `tools/`는 배포 ZIP에 포함하지 않아도 됩니다.
 

@@ -96,7 +96,7 @@
         var empty = D.normText(document.body ? document.body.innerText : '').slice(0, 120);
         throw new Error('목록을 읽지 못했습니다. 로그인 상태와 페이지를 확인해 주세요. (' + empty + ')');
       }
-      return { accounts: accounts, complete: true, rounds: res.rounds };
+      return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds };
     }
   };
 

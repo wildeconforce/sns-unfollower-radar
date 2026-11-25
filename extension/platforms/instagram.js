@@ -14,6 +14,9 @@
     press: 1, jobs: 1, help: 1
   };
 
+  // API 한 페이지 50명 × 400 = 최대 2만 명. 넘으면 미완료로 표시됩니다.
+  var MAX_PAGES = 400;
+
   var P = {
     id: 'instagram',
     label: 'Instagram',
@@ -50,6 +53,14 @@
       var words = kind === 'followers'
         ? ['followers', '팔로워']
         : ['following', '팔로잉', '팔로우'];
+      // 앞 단계(팔로워)의 모달이 열려 있으면 먼저 닫습니다. 그대로 두면 같은 목록을 다시 읽습니다.
+      var open = document.querySelector('[role="dialog"]');
+      if (open) {
+        var closeIcon = open.querySelector('svg[aria-label="닫기"], svg[aria-label="Close"]');
+        var closeBtn = closeIcon ? (closeIcon.closest('button, [role="button"]') || closeIcon) : null;
+        if (closeBtn) { try { closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch (e) { /* noop */ } }
+        await D.waitFor(function () { return document.querySelector('[role="dialog"]') ? null : true; }, 2500, 200);
+      }
       var el = document.querySelector('a[href$="/' + kind + '/"]');
       if (!el) el = root.SURUtil.findByText(['a', 'button', 'div[role="button"]', 'span[role="link"]'], words);
       if (!el) return false;
@@ -67,12 +78,14 @@
       var uid = ctx.readCookie('ds_user_id');
       if (!uid) throw new Error('로그인 세션(ds_user_id)을 찾지 못했습니다.');
       var csrf = ctx.readCookie('csrftoken') || '';
+      await root.SURUtil.assertLoginMatches('https://www.instagram.com', uid,
+        { 'x-ig-app-id': '936619743392459', 'x-csrftoken': csrf }, ctx.me);
       var accounts = [];
       var maxId = null;
       var pages = 0;
       var complete = false;
 
-      while (pages < 60) {
+      while (pages < MAX_PAGES) {
         if (ctx.shouldStop()) throw new Error('STOPPED');
         var url = 'https://www.instagram.com/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50';
         if (maxId) url += '&max_id=' + encodeURIComponent(maxId);
@@ -124,7 +137,7 @@
         maxRounds: 800,
         settleRounds: 5
       });
-      return { accounts: accounts, complete: !!container, rounds: res.rounds };
+      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds };
     }
   };
 

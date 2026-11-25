@@ -102,7 +102,9 @@
 
   /**
    * 목록 끝까지 스크롤하며 새로 나타난 계정을 콜백합니다.
-   * @param {{root:Element, onBatch:Function, shouldStop:Function, maxRounds?:number, settleRounds?:number, delayMin?:number, delayMax?:number}} o
+   * @param {{root:Element, onBatch:Function, shouldStop:Function, maxRounds?:number, settleRounds?:number, minIdleMs?:number, delayMin?:number, delayMax?:number}} o
+   * @returns {{rounds:number, total:number, hitMax:boolean, stopped:boolean}}
+   *   hitMax 가 true 면 목록 끝을 확인하지 못하고 라운드 상한에서 멈춘 것입니다(= 미완료).
    */
   async function scrollToEnd(o) {
     var root = o.root || document.scrollingElement || document.documentElement;
@@ -115,6 +117,12 @@
     var stable = 0;
     var rounds = 0;
     var lastHeight = 0;
+    // 변화가 없는 라운드 수뿐 아니라 "마지막 변화 이후 경과 시간"도 함께 봅니다.
+    // (네트워크가 몇 초 멈춘 것을 목록의 끝으로 오인하지 않도록)
+    var minIdleMs = typeof o.minIdleMs === 'number' ? o.minIdleMs : 8000;
+    var lastChange = Date.now();
+    var settled = false;
+    var stopped = false;
 
     function push(items) {
       var added = [];
@@ -132,7 +140,7 @@
     push(o.collect());
 
     while (rounds < maxRounds) {
-      if (o.shouldStop && o.shouldStop()) break;
+      if (o.shouldStop && o.shouldStop()) { stopped = true; break; }
       rounds++;
 
       var before = isDoc ? (window.scrollY || document.body.scrollHeight) : root.scrollTop;
@@ -144,7 +152,7 @@
         root.scrollTop = Math.min(root.scrollTop + step, root.scrollHeight);
       }
       await new Promise(function (r) { setTimeout(r, dMin + Math.random() * (dMax - dMin)); });
-      if (o.shouldStop && o.shouldStop()) break;
+      if (o.shouldStop && o.shouldStop()) { stopped = true; break; }
 
       var added = push(o.collect());
       var heightAfter = isDoc ? document.body.scrollHeight : root.scrollHeight;
@@ -154,14 +162,25 @@
 
       if (!added && !grew) {
         stable++;
+        // 멈춘 지연 로딩을 다시 깨우기 위해 살짝 올렸다가 끝으로 내립니다.
+        if (stable % 2 === 0) {
+          if (isDoc) { window.scrollBy(0, -200); window.scrollTo(0, document.body.scrollHeight); }
+          else { root.scrollTop = Math.max(0, root.scrollTop - 200); root.scrollTop = root.scrollHeight; }
+        }
       } else {
         stable = 0;
+        lastChange = Date.now();
       }
       lastHeight = heightAfter;
-      // settleRounds 만큼 변화가 없을 때만 종료 — 지연 로딩으로 누락되지 않도록
-      if (stable >= settleRounds) break;
+      // settleRounds 만큼 변화가 없고, 그 상태가 minIdleMs 이상 이어졌을 때만 종료
+      if (stable >= settleRounds && Date.now() - lastChange >= minIdleMs) { settled = true; break; }
     }
-    return { rounds: rounds, total: Object.keys(known).length };
+    return {
+      rounds: rounds,
+      total: Object.keys(known).length,
+      hitMax: !settled && !stopped,
+      stopped: stopped
+    };
   }
 
   /** 조건이 참이 될 때까지 대기 (타임아웃 시 null) */

@@ -105,6 +105,7 @@
             post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
             return;
           }
+          if (e && e.fatal) throw e;
           notes.push('API 사용 불가 → DOM 수집으로 전환 (' + (e && e.message ? e.message : e) + ')');
           post('note', { message: notes[notes.length - 1] });
         }

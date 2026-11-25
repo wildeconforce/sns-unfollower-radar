@@ -206,6 +206,12 @@
         var zip = await root.SURZip.open(f);
         zipNames = zipNames.concat(zip.list());
         var wanted = zip.match(ZIP_ENTRY_RE);
+        // Meta 내보내기의 기본 형식은 HTML 입니다. JSON 으로 다시 받도록 분명히 안내합니다.
+        var hasJsonList = wanted.some(function (w) { return /\.(json|js)$/i.test(w.name); });
+        var hasHtmlList = wanted.some(function (w) { return /(follower|following)[^\/]*\.html?$/i.test(w.name); });
+        if (!hasJsonList && hasHtmlList) {
+          throw new Error('HTML 형식으로 받은 파일입니다. “내 정보 다운로드”에서 형식을 JSON으로 바꿔 다시 받아 주세요.');
+        }
         if (!wanted.length) {
           warnings.push('ZIP 안에서 팔로워/팔로잉 파일을 찾지 못했습니다. “내 정보 다운로드”에서 팔로워·팔로잉 항목을 포함해 다시 받아 주세요.');
         }
@@ -237,6 +243,7 @@
     var platforms = [];
     var metaFollowerFiles = 0;
     var metaFollowingFiles = 0;
+    var usedNames = [];   // 실제로 목록을 꺼낸 파일들 — 플랫폼 판별은 이 이름만으로 합니다
 
     for (var e = 0; e < entries.length; e++) {
       var entry = entries[e];
@@ -245,8 +252,16 @@
         ownExport = parseOwnExport(parseJsonLoose(entry.text));
         continue;
       }
-      if (kind === 'meta-followers') { followers = followers.concat(parseMetaFile(entry.text)); metaFollowerFiles++; }
-      else if (kind === 'meta-following') { following = following.concat(parseMetaFile(entry.text)); metaFollowingFiles++; }
+      if (kind === 'meta-followers') {
+        var gotFollowers = parseMetaFile(entry.text);
+        if (gotFollowers.length) usedNames.push(entry.name);
+        followers = followers.concat(gotFollowers); metaFollowerFiles++;
+      }
+      else if (kind === 'meta-following') {
+        var gotFollowing = parseMetaFile(entry.text);
+        if (gotFollowing.length) usedNames.push(entry.name);
+        following = following.concat(gotFollowing); metaFollowingFiles++;
+      }
       else if (kind === 'meta-profile') { me = me || parseMetaProfile(entry.text); }
       else if (kind === 'x-followers') { followers = followers.concat(parseXFile(entry.text)); platforms.push('x'); }
       else if (kind === 'x-following') { following = following.concat(parseXFile(entry.text)); platforms.push('x'); }
@@ -273,7 +288,9 @@
       platforms.push('meta');
     }
 
-    var platform = platforms.indexOf('x') !== -1 ? 'x' : platformFromNames(zipNames.length ? zipNames : entries.map(function (x) { return x.name; }));
+    // ZIP 안의 다른 폴더 이름(예: Instagram 내보내기 속 threads/)에 끌려가지 않도록
+    // 목록을 실제로 읽어낸 파일 경로만 보고 판별합니다.
+    var platform = platforms.indexOf('x') !== -1 ? 'x' : platformFromNames(usedNames.length ? usedNames : entries.map(function (x) { return x.name; }));
 
     if (followers.length && !following.length) {
       warnings.push('팔로잉 목록이 없어 “비맞팔”은 계산할 수 없습니다. following 항목을 포함해 다시 받아 주세요.');

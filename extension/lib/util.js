@@ -149,13 +149,40 @@
     return null;
   }
 
-  /** 텍스트로 클릭 가능한 요소 찾기 */
-  function findByText(selectors, texts) {
+  /**
+   * 누르면 팔로우 상태가 바뀌는 버튼의 문구. 목록을 여는 요소를 텍스트로 찾을 때
+   * 이런 버튼을 잘못 누르지 않도록 정확히 이 문구뿐인 요소는 건너뜁니다.
+   */
+  var ACTION_LABELS = {
+    'follow': 1, 'follow back': 1, 'unfollow': 1, 'following': 1, 'requested': 1,
+    '팔로우': 1, '맞팔로우': 1, '맞팔로우하기': 1, '팔로우하기': 1, '언팔로우': 1,
+    '팔로우 취소': 1, '팔로잉': 1, '팔로우 중': 1, '요청됨': 1
+  };
+
+  function isActionButton(el) {
+    var own = String(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!ACTION_LABELS[own]) return false;
+    // 숫자가 붙은 "팔로잉 120" 같은 카운터나 탭(role=tab)·링크는 동작 버튼이 아닙니다.
+    var role = el.getAttribute('role') || '';
+    if (role === 'tab') return false;
+    if (el.tagName === 'A' && /\/(followers|following)\/?$/.test(el.getAttribute('href') || '')) return false;
+    return true;
+  }
+
+  /**
+   * 텍스트로 클릭 가능한 요소 찾기
+   * @param {string[]} selectors
+   * @param {string[]} texts
+   * @param {Element=} scope  검색 범위 (기본: 문서 전체)
+   */
+  function findByText(selectors, texts, scope) {
     var wanted = texts.map(function (t) { return String(t).toLowerCase(); });
+    var base = scope || document;
     for (var i = 0; i < selectors.length; i++) {
-      var nodes = document.querySelectorAll(selectors[i]);
+      var nodes = base.querySelectorAll(selectors[i]);
       for (var j = 0; j < nodes.length; j++) {
         var el = nodes[j];
+        if (!scope && isActionButton(el)) continue;
         var label = ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).toLowerCase();
         for (var k = 0; k < wanted.length; k++) {
           if (label.indexOf(wanted[k]) !== -1) return el;
@@ -163,6 +190,34 @@
       }
     }
     return null;
+  }
+
+  /**
+   * (베스트 에포트) 로그인된 계정의 핸들을 확인합니다.
+   * Instagram/Threads 의 목록 API 는 입력한 핸들이 아니라 "로그인된 계정"의 목록을 돌려주므로,
+   * 둘이 다르면 남의 이름표가 붙은 결과가 저장됩니다. 확인에 실패하면 빈 문자열을 돌려주고 진행합니다.
+   */
+  async function loggedInHandle(origin, uid, headers) {
+    var cacheKey = '__SUR_LOGIN_' + uid;
+    if (typeof root[cacheKey] === 'string') return root[cacheKey];
+    var handle = '';
+    try {
+      var json = await fetchJson(origin + '/api/v1/users/' + encodeURIComponent(uid) + '/info/', { headers: headers, retries: 0 });
+      handle = String((json && json.user && json.user.username) || '');
+    } catch (e) { handle = ''; }
+    root[cacheKey] = handle;
+    return handle;
+  }
+
+  /** 로그인 계정과 입력 핸들이 다르면 fatal 오류(DOM 폴백 없이 중단)를 던집니다 */
+  async function assertLoginMatches(origin, uid, headers, me) {
+    var actual = await loggedInHandle(origin, uid, headers);
+    var want = String(me || '').replace(/^@+/, '').toLowerCase();
+    if (actual && want && actual.toLowerCase() !== want) {
+      var err = new Error('로그인된 계정(@' + actual + ')과 입력한 핸들(@' + want + ')이 다릅니다. 내 계정 핸들을 입력해 주세요.');
+      err.fatal = true;
+      throw err;
+    }
   }
 
   function pick(obj, paths, dflt) {
@@ -192,6 +247,9 @@
     elapsedLabel: elapsedLabel,
     readCookie: readCookie,
     findByText: findByText,
+    isActionButton: isActionButton,
+    loggedInHandle: loggedInHandle,
+    assertLoginMatches: assertLoginMatches,
     pick: pick
   };
 

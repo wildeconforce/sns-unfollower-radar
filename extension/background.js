@@ -13,15 +13,19 @@ const U = self.SURUtil;
 const CMP = self.Compare;
 
 const DEFAULT_SETTINGS = {
-  reportUrl: 'https://wildeconforce.kr/unfollower-report/',
+  reportUrl: 'https://www.wildeconforce.com/unfollower-report',
   delayMin: 800,
   delayMax: 1500,
   includeNames: true
 };
 
+// 예전 기본값(더 이상 연결되지 않는 주소)이 저장돼 있으면 현재 기본값으로 바꿉니다.
+const DEAD_REPORT_URL = /^https?:\/\/(www\.)?wildeconforce\.kr\//i;
+
 const STATE_KEY = 'scanState';
 const RESULT_PREFIX = 'result:';
 const SNAP_PREFIX = 'snap:';
+const PEND_PREFIX = 'pend:';   // 급감이 의심돼 확정을 미룬 스캔의 팔로워 수
 
 let session = null;        // 현재 스캔 세션 (메모리)
 let pending = null;        // { runId, kind, resolve, reject }
@@ -33,7 +37,9 @@ let idleTimer = null;
 function getSettings() {
   return new Promise((resolve) => {
     chrome.storage.local.get(['settings'], (data) => {
-      resolve(Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {}));
+      const s = Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {});
+      if (DEAD_REPORT_URL.test(String(s.reportUrl || ''))) s.reportUrl = DEFAULT_SETTINGS.reportUrl;
+      resolve(s);
     });
   });
 }
@@ -293,6 +299,20 @@ async function runScan(tabId, platform, me) {
   }
 }
 
+// 직전 대비 팔로워가 이만큼(명·비율 중 큰 쪽) 이상 빠지면 수집 누락을 의심합니다.
+const SUSPECT_MIN = 10;
+const SUSPECT_RATIO = 0.1;
+
+function sameAccountSet(a, b) {
+  const x = CMP.toAccountList(a);
+  const y = CMP.toAccountList(b);
+  if (x.length < 5 || x.length !== y.length) return false;
+  const set = Object.create(null);
+  for (let i = 0; i < x.length; i++) set[x[i].u] = true;
+  for (let j = 0; j < y.length; j++) if (!set[y[j].u]) return false;
+  return true;
+}
+
 async function finalize(isError) {
   const s = session;
   if (!s) return;
@@ -304,18 +324,43 @@ async function finalize(isError) {
 
   const result = CMP.compare(data);
   const snapKey = SNAP_PREFIX + s.platform + ':' + s.me.toLowerCase();
-  const prev = await new Promise((resolve) => chrome.storage.local.get([snapKey], (d) => resolve(d[snapKey] || null)));
-  const diff = CMP.diffSnapshots(prev, {
-    followers: data.followers,
-    following: data.following,
-    scannedAt: new Date().toISOString()
-  });
+  const pendKey = PEND_PREFIX + s.platform + ':' + s.me.toLowerCase();
+  const stored = await new Promise((resolve) => chrome.storage.local.get([snapKey, pendKey], (d) => resolve(d || {})));
+  const prev = stored[snapKey] || null;
+  const pending = stored[pendKey] || null;
+
+  // 팔로워와 팔로잉이 완전히 같은 목록이면 같은 화면을 두 번 읽은 것입니다(탭 전환 실패 등).
+  if (sameAccountSet(data.followers, data.following)) {
+    s.completed.followers = false;
+    s.completed.following = false;
+    s.notes = s.notes.concat(['팔로워와 팔로잉이 똑같은 목록으로 수집되었습니다. 목록 전환에 실패한 것으로 보여 이번 결과는 신뢰할 수 없습니다.']);
+  }
 
   // 부분 수집(오류/중단/미완료) 판정 — 스냅샷 갱신 여부와 UI 안내에 사용
   const allComplete = s.kinds.every((k) => s.completed[k] === true);
   const isPartial = !!isError || s.status === 'stopped' || !allComplete;
 
+  // 부분 수집이면 "빠진 계정"이 실제 뒷삭인지 수집 누락인지 구분할 수 없으므로 비교하지 않습니다.
   const scannedAt = new Date().toISOString();
+  const diff = isPartial
+    ? { lostFollowers: [], unfollowedByMe: [] }
+    : CMP.diffSnapshots(prev, { followers: data.followers, following: data.following, scannedAt: scannedAt });
+
+  // 한 번에 너무 많이 줄었으면 수집 누락일 가능성이 큽니다.
+  // 스냅샷을 그대로 두고, 다시 스캔해도 비슷한 수가 나오면 그때 확정합니다.
+  const curFollowerCount = result.counts.followers;
+  let suspect = false;
+  if (!isPartial && prev) {
+    const prevCount = CMP.toAccountList(prev.followers).length;
+    const bigDrop = diff.lostFollowers.length >= Math.max(SUSPECT_MIN, Math.ceil(prevCount * SUSPECT_RATIO));
+    if (bigDrop) {
+      const tolerance = Math.max(3, Math.ceil(curFollowerCount * 0.02));
+      const confirmed = pending && typeof pending.followers === 'number' &&
+        Math.abs(pending.followers - curFollowerCount) <= tolerance;
+      suspect = !confirmed;
+    }
+  }
+
   const resultPayload = {
     v: 1,
     platform: s.platform,
@@ -333,8 +378,16 @@ async function finalize(isError) {
     complete: s.completed,
     notes: s.notes,
     partial: isPartial,
+    suspect: suspect,
     prevScannedAt: prev ? prev.scannedAt : ''
   };
+
+  if (isPartial) {
+    s.notes = s.notes.concat(['부분 수집이라 뒷삭 비교를 건너뛰고 스냅샷도 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
+  } else if (suspect) {
+    s.notes = s.notes.concat(['팔로워가 한 번에 ' + diff.lostFollowers.length + '명 줄었습니다. 수집 누락일 수 있어 스냅샷을 유지했습니다. 다시 스캔해 같은 결과가 나오면 확정됩니다.']);
+  }
+  resultPayload.notes = s.notes;
 
   const savedResult = await setLocal({ [RESULT_PREFIX + s.platform]: resultPayload });
   if (!savedResult.ok) {
@@ -343,8 +396,10 @@ async function finalize(isError) {
     s.storageError = savedResult.error;
   }
 
-  // 부분 수집일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
-  if (!isPartial) {
+  // 부분 수집·급감 의심일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
+  if (suspect) {
+    await setLocal({ [pendKey]: { followers: curFollowerCount, at: scannedAt } });
+  } else if (!isPartial) {
     const savedSnap = await setLocal({
       [snapKey]: { scannedAt: scannedAt, followers: data.followers, following: data.following }
     });
@@ -352,8 +407,7 @@ async function finalize(isError) {
       s.notes = s.notes.concat(['저장 공간이 부족해 스냅샷을 갱신하지 못했습니다. 설정 > “저장된 스냅샷 모두 삭제” 후 다시 스캔해 주세요.']);
       s.storageError = savedSnap.error;
     }
-  } else {
-    s.notes = s.notes.concat(['부분 수집이라 스냅샷을 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
+    if (pending) await new Promise((resolve) => chrome.storage.local.remove([pendKey], resolve));
   }
   s.result = { counts: result.counts, lost: diff.lostFollowers.length };
 }
@@ -395,8 +449,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'clearSnapshot') {
-    const key = SNAP_PREFIX + msg.platform + ':' + String(msg.me || '').toLowerCase();
-    chrome.storage.local.remove([key, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
+    const who = msg.platform + ':' + String(msg.me || '').toLowerCase();
+    chrome.storage.local.remove([SNAP_PREFIX + who, PEND_PREFIX + who, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
     return true;
   }
 });

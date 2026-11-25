@@ -21,6 +21,9 @@
     privacy: 1, terms: 1, help: 1, legal: 1, api: 1, embed: 1, intl: 1, '?': 1
   };
 
+  // API 한 페이지 50명 × 400 = 최대 2만 명. 넘으면 미완료로 표시됩니다.
+  var MAX_PAGES = 400;
+
   var P = {
     id: 'threads',
     label: 'Threads',
@@ -55,13 +58,22 @@
     /** 팔로워/팔로잉 모달 열기 */
     prepare: async function (kind, ctx) {
       var D = root.SURDOM;
-      var existing = D.pickScrollContainer(['[role="dialog"] div']);
-      if (existing && existing !== document.scrollingElement && countLinks(existing) > 3) {
-        return true; // 이미 목록이 열려 있음
-      }
       var words = kind === 'followers'
         ? ['followers', '팔로워', 'follower']
         : ['following', '팔로잉', '팔로우 중'];
+      var openDialog = document.querySelector('[role="dialog"]');
+      if (openDialog && countLinks(openDialog) > 0) {
+        // 목록 모달이 이미 열려 있음 → 원하는 탭(팔로워/팔로잉)으로 전환합니다.
+        // 전환하지 않으면 앞 단계에서 읽은 목록을 그대로 한 번 더 읽게 됩니다.
+        var tab = findTab(openDialog, words);
+        if (tab) {
+          var before = firstHandles(openDialog);
+          try { tab.click(); } catch (e) { /* noop */ }
+          await D.waitFor(function () { return firstHandles(openDialog) !== before ? true : null; }, 3000, 200);
+          await root.SURUtil.sleep(500 + Math.random() * 400);
+        }
+        return true;
+      }
       var el = root.SURUtil.findByText(['a', 'button', 'div[role="button"]', 'span[role="link"]', 'div[tabindex]'], words);
       if (!el) return false;
       try { el.click(); } catch (e) { return false; }
@@ -78,12 +90,14 @@
       var uid = ctx.readCookie('ds_user_id');
       if (!uid) throw new Error('로그인 세션(ds_user_id)을 찾지 못했습니다.');
       var csrf = ctx.readCookie('csrftoken') || '';
+      await root.SURUtil.assertLoginMatches('https://www.threads.com', uid,
+        { 'x-ig-app-id': '238260118697367', 'x-csrftoken': csrf }, ctx.me);
       var accounts = [];
       var maxId = null;
       var pages = 0;
       var complete = false;
 
-      while (pages < 40) {
+      while (pages < MAX_PAGES) {
         if (ctx.shouldStop()) throw new Error('STOPPED');
         var url = 'https://www.threads.com/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50';
         if (maxId) url += '&max_id=' + encodeURIComponent(maxId);
@@ -134,9 +148,43 @@
         maxRounds: 600,
         settleRounds: 5
       });
-      return { accounts: accounts, complete: !!container, rounds: res.rounds };
+      return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds };
     }
   };
+
+  /**
+   * 모달 상단의 탭(팔로워/팔로잉)을 찾습니다.
+   * 목록의 각 행에도 "팔로잉" 버튼이 있으므로, 첫 프로필 링크보다 앞에 있는 요소만 후보로 삼습니다.
+   */
+  function findTab(dialog, words) {
+    var firstLink = dialog.querySelector('a[href^="/@"]');
+    var wanted = words.map(function (w) { return String(w).toLowerCase(); });
+    var selectors = ['[role="tab"]', '[role="button"]', 'button', 'div[tabindex]', 'span'];
+    for (var i = 0; i < selectors.length; i++) {
+      var nodes = dialog.querySelectorAll(selectors[i]);
+      for (var j = 0; j < nodes.length; j++) {
+        var el = nodes[j];
+        if (firstLink && !(el.compareDocumentPosition(firstLink) & 4)) continue; // 4 = FOLLOWING
+        if (el.querySelector('a[href^="/@"]')) continue;
+        var text = String(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (!text || text.length > 40) continue;
+        for (var k = 0; k < wanted.length; k++) {
+          if (text.indexOf(wanted[k]) !== -1) return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** 모달 안 첫 몇 개 프로필 링크 — 탭 전환으로 목록이 바뀌었는지 확인하는 용도 */
+  function firstHandles(el) {
+    try {
+      var links = el.querySelectorAll('a[href^="/@"]');
+      var out = [];
+      for (var i = 0; i < links.length && i < 5; i++) out.push(links[i].getAttribute('href'));
+      return out.join('|');
+    } catch (e) { return ''; }
+  }
 
   function countLinks(el) {
     try { return el.querySelectorAll('a[href]').length; } catch (e) { return 0; }

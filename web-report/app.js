@@ -661,7 +661,18 @@ const COUPANG_CONFIG = {
         source: '확장프로그램 스캔',
         useSnapshot: false   // 남의 결과 링크로 내 스냅샷을 덮어쓰지 않음
       });
-      setStatus('확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
+      // 결과 데이터(팔로워 목록)가 주소창·방문 기록에 남거나 같은 페이지의 다른 스크립트에
+      // 읽히지 않도록, 화면에 그린 뒤 주소에서 지웁니다.
+      let cleared = false;
+      try {
+        if (window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', location.pathname + (location.search || ''));
+          cleared = true;
+        }
+      } catch (e) { /* 일부 환경(file:// 등)에서는 실패할 수 있음 */ }
+      setStatus(cleared
+        ? '확장프로그램에서 넘어온 결과입니다. 개인정보 보호를 위해 주소창의 결과 데이터는 지웠습니다. 새로고침하면 사라지니 CSV로 보관해 주세요.'
+        : '확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
       return true;
     } catch (e) {
       setStatus(e && e.message ? e.message : HASH_ERROR, 'error');

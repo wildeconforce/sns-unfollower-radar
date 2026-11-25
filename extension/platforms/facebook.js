@@ -91,7 +91,7 @@
       if (accounts.length === 0) {
         throw new Error('목록을 읽지 못했습니다. 프로필의 팔로워/팔로잉 목록이 공개되어 있는지 확인해 주세요.');
       }
-      return { accounts: accounts, complete: true, rounds: res.rounds };
+      return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds };
     }
   };
 
