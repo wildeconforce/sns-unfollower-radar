@@ -232,6 +232,31 @@
     return { n: Math.max(0, Math.floor((v - half) * unit)), exact: false };
   }
 
+  /**
+   * "팔로워 91"·"974 팔로우 중"·"1.2K followers" 처럼 이름표가 붙은 숫자를 화면에서 찾습니다.
+   * 이름표 앞뒤에 숫자만 있는 짧은 요소만 봅니다. (다른 사람 행의 문구를 잘못 읽지 않도록)
+   */
+  function labeledCount(words, scope) {
+    var nodes = (scope || document).querySelectorAll('a, button, span, li, [role="button"], [role="tab"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var txt = String(nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 30) continue;
+      var low = txt.toLowerCase();
+      for (var k = 0; k < words.length; k++) {
+        var w = String(words[k]).toLowerCase();
+        var rest;
+        if (low.indexOf(w) === 0) rest = txt.slice(w.length);
+        else if (low.length > w.length && low.lastIndexOf(w) === low.length - w.length) rest = txt.slice(0, txt.length - w.length);
+        else continue;
+        rest = rest.replace(/[명개]/g, '').trim();
+        if (!/^\d[\d,.]*\s*(천|만|억|[KkMmBb])?$/.test(rest)) continue;
+        var c = parseCount(rest);
+        if (c) return c;
+      }
+    }
+    return null;
+  }
+
   // 프로필 숫자 대비 이 비율 이상 모여야 "완료"로 인정합니다.
   var EXPECTED_RATIO = 0.95;
 
@@ -283,6 +308,7 @@
     loggedInUser: loggedInUser,
     loggedInHandle: loggedInHandle,
     parseCount: parseCount,
+    labeledCount: labeledCount,
     meetsExpected: meetsExpected,
     assertLoginMatches: assertLoginMatches,
     pick: pick

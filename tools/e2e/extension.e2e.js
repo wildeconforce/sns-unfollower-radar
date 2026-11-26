@@ -81,7 +81,7 @@ function threadsPage() {
     document.getElementById('openFollowers').onclick = function () {
       if (document.getElementById('dlg')) return;
       var d = document.createElement('div'); d.id = 'dlg'; d.setAttribute('role', 'dialog');
-      d.innerHTML = '<div><span role="tab" id="tabFollowers">팔로워</span> <span role="tab" id="tabFollowing">팔로잉</span></div><div id="scroll"></div>';
+      d.innerHTML = '<div><span role="tab" id="tabFollowers">팔로워 30</span> <span role="tab" id="tabFollowing">팔로잉 25</span></div><div id="scroll"></div>';
       document.body.appendChild(d);
       document.getElementById('tabFollowers').onclick = function () { show('followers'); };
       document.getElementById('tabFollowing').onclick = function () { show('following'); };
@@ -187,7 +187,8 @@ function threadsPage() {
   ok('완료', r.state.status === 'done' && r.result && r.result.partial === false, r.state);
   if (r.result) {
     ok('팔로워 30 / 팔로잉 25', r.result.counts.followers === 30 && r.result.counts.following === 25, r.result.counts);
-    ok('프로필 팔로워 숫자 읽음 (30)', r.result.expected && r.result.expected.followers && r.result.expected.followers.n === 30, r.result.expected);
+    ok('프로필·창 탭 숫자 읽음 (30/25)', r.result.expected && r.result.expected.followers && r.result.expected.followers.n === 30 &&
+      r.result.expected.following && r.result.expected.following.n === 25, r.result.expected);
     ok('팔로잉 탭으로 전환됨', r.result.following.every((a) => a.u.indexOf('tg') === 0), r.result.following.slice(0, 3));
   }
   ok('행의 “팔로잉” 버튼은 누르지 않음', (await t.evaluate(() => window.__rowButtonClicks)) === 0);

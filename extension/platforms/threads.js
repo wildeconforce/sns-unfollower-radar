@@ -56,22 +56,32 @@
     },
 
     /**
-     * 프로필의 "팔로워 N명" 숫자. Threads 프로필에는 팔로잉 수가 없어 팔로워만 대조합니다.
+     * 팔로워/팔로잉 수. 프로필에는 "팔로워 N명"만 있고, 팔로워를 눌러 뜨는 창의 탭에 두 숫자가 다 나옵니다.
+     * 창은 열어 둔 채로 둡니다. (이어지는 prepare 가 열린 창에서 탭만 바꿉니다)
      */
     profileCounts: async function (me) {
       var U = root.SURUtil;
-      for (var t = 0; t < 20; t++) {
-        var nodes = document.querySelectorAll('a, span, div[role="button"]');
-        for (var i = 0; i < nodes.length; i++) {
-          var txt = String(nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
-          if (txt.length > 30) continue;
-          var m = /^팔로워\s*(.+?)\s*명$/.exec(txt) || /^(.+?)\s+followers?$/i.exec(txt);
-          var c = m ? U.parseCount(m[1]) : null;
-          if (c) return { followers: c, following: null };
-        }
-        await U.sleep(250);
+      var FOLLOWERS = ['팔로워', 'followers', 'follower'];
+      var FOLLOWING = ['팔로잉', '팔로우 중', 'following'];
+      var out = { followers: null, following: null };
+      for (var t = 0; t < 20 && !out.followers; t++) {
+        out.followers = U.labeledCount(FOLLOWERS);
+        if (!out.followers) await U.sleep(250);
       }
-      return { followers: null, following: null };
+      try {
+        if (await P.prepare('followers', {})) {
+          var dialog = document.querySelector('[role="dialog"]');
+          for (var k = 0; k < 12 && dialog; k++) {
+            var f = U.labeledCount(FOLLOWERS, dialog);
+            var g = U.labeledCount(FOLLOWING, dialog);
+            if (f) out.followers = f;
+            if (g) out.following = g;
+            if (g) break;
+            await U.sleep(250);
+          }
+        }
+      } catch (e) { /* 창을 못 열면 프로필 숫자만 씁니다 */ }
+      return out;
     },
 
     /** 팔로워/팔로잉 모달 열기 */

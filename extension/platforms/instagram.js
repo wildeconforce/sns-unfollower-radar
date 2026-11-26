@@ -58,16 +58,21 @@
       var U = root.SURUtil;
       var out = { followers: null, following: null };
       var uid = U.readCookie('ds_user_id');
-      if (uid) {
+      var info = await profileInfo(me);
+      // 프로필 주인과 로그인 계정이 다르면 목록 API 는 로그인 계정의 목록을 돌려줍니다 → 스캔하면 안 됩니다.
+      if (info.id && uid && info.id !== String(uid)) out.mismatch = true;
+      if (typeof info.followers === 'number') out.followers = { n: info.followers, exact: true };
+      if (typeof info.following === 'number') out.following = { n: info.following, exact: true };
+      if (uid && (!out.followers || !out.following)) {
         var user = await U.loggedInUser(ORIGIN, uid, { 'x-ig-app-id': APP_ID, 'x-csrftoken': U.readCookie('csrftoken') || '' });
         if (user && String(user.username || '').toLowerCase() === String(me || '').toLowerCase()) {
-          if (typeof user.follower_count === 'number') out.followers = { n: user.follower_count, exact: true };
-          if (typeof user.following_count === 'number') out.following = { n: user.following_count, exact: true };
+          if (!out.followers && typeof user.follower_count === 'number') out.followers = { n: user.follower_count, exact: true };
+          if (!out.following && typeof user.following_count === 'number') out.following = { n: user.following_count, exact: true };
         }
       }
       for (var t = 0; t < 20 && (!out.followers || !out.following); t++) {
-        if (!out.followers) out.followers = domCount(me, 'followers');
-        if (!out.following) out.following = domCount(me, 'following');
+        if (!out.followers) out.followers = domCount(me, 'followers') || U.labeledCount(['팔로워', 'followers', 'follower']);
+        if (!out.following) out.following = domCount(me, 'following') || U.labeledCount(['팔로우', '팔로잉', 'following']);
         if (!out.followers || !out.following) await U.sleep(250);
       }
       return out;
@@ -103,6 +108,12 @@
       var uid = ctx.readCookie('ds_user_id');
       if (!uid) throw new Error('로그인 세션(ds_user_id)을 찾지 못했습니다.');
       var csrf = ctx.readCookie('csrftoken') || '';
+      var info = await profileInfo(ctx.me);
+      if (info.id && info.id !== String(uid)) {
+        var err = new Error(loginMismatch(ctx.me));
+        err.fatal = true;
+        throw err;
+      }
       await root.SURUtil.assertLoginMatches('https://www.instagram.com', uid,
         { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf }, ctx.me);
       var accounts = [];
@@ -169,6 +180,31 @@
       return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds, hidden: res.hidden };
     }
   };
+
+  function loginMismatch(me) {
+    return '지금 로그인된 인스타그램 계정이 @' + me + ' 가 아닙니다. @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.';
+  }
+
+  /** 프로필 공개 정보(주인 ID·팔로워/팔로잉 수). 실패하면 빈 객체. 페이지당 한 번만 부릅니다. */
+  async function profileInfo(me) {
+    var key = '__SUR_IGPROFILE_' + String(me || '').toLowerCase();
+    if (root[key] && typeof root[key] === 'object') return root[key];
+    var info = {};
+    try {
+      var json = await root.SURUtil.fetchJson(ORIGIN + '/api/v1/users/web_profile_info/?username=' + encodeURIComponent(me),
+        { headers: { 'x-ig-app-id': APP_ID }, retries: 0 });
+      var u = json && json.data && json.data.user;
+      if (u) {
+        info = {
+          id: String(u.id || ''),
+          followers: u.edge_followed_by ? u.edge_followed_by.count : undefined,
+          following: u.edge_follow ? u.edge_follow.count : undefined
+        };
+      }
+    } catch (e) { info = {}; }
+    root[key] = info;
+    return info;
+  }
 
   /** 프로필 헤더의 팔로워/팔로잉 링크 숫자. span[title] 에는 줄이지 않은 정확한 수가 들어 있습니다. */
   function domCount(me, kind) {

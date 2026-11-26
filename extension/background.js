@@ -188,7 +188,7 @@ async function probeCounts(s) {
     await chrome.scripting.executeScript({
       target: { tabId: s.tabId },
       world: 'MAIN',
-      files: ['lib/util.js', 'platforms/' + s.platform + '.js']
+      files: ['lib/util.js', 'platforms/' + s.platform + '.js', 'content/dom.js']
     });
     const out = await chrome.scripting.executeScript({
       target: { tabId: s.tabId },
@@ -201,7 +201,7 @@ async function probeCounts(s) {
       args: [s.platform, s.me]
     });
     const r = out && out[0] && out[0].result;
-    return r ? { followers: r.followers || null, following: r.following || null } : none;
+    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch } : none;
   } catch (e) {
     return none;
   }
@@ -300,6 +300,9 @@ async function runScan(tabId, platform, me) {
 
   try {
     session.expected = await probeCounts(session);
+    if (session.expected.mismatch) {
+      throw new Error('지금 로그인된 계정이 @' + me + ' 가 아닙니다. 브라우저에서 @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.');
+    }
     for (let i = 0; i < session.kinds.length; i++) {
       const kind = session.kinds[i];
       session.kindIndex = i;
