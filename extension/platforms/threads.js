@@ -23,6 +23,42 @@
 
   // API 한 페이지 50명 × 400 = 최대 2만 명. 넘으면 미완료로 표시됩니다.
   var MAX_PAGES = 400;
+  var MAX_PASSES = 4;
+
+  /** 목록을 처음부터 끝까지 한 바퀴 읽어, 처음 보는 계정만 accounts 에 더합니다 */
+  async function onePass(kind, ctx, uid, csrf, accounts, seen, maxPages) {
+    var maxId = null;
+    var pages = 0;
+    while (pages < maxPages) {
+      if (ctx.shouldStop()) throw new Error('STOPPED');
+      var url = 'https://www.threads.com/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50';
+      if (maxId) url += '&max_id=' + encodeURIComponent(maxId);
+      var json = await ctx.fetchJson(url, {
+        headers: {
+          'x-ig-app-id': '238260118697367',
+          'x-csrftoken': csrf,
+          'x-fb-lsd': ctx.readCookie('lsd') || '',
+          'x-asbd-id': '129477'
+        },
+        retries: 1
+      });
+      var users = json.users || json.followers || json.following || [];
+      if (!Array.isArray(users)) throw new Error('예상치 못한 API 응답입니다.');
+      for (var i = 0; i < users.length; i++) {
+        var u = users[i];
+        var handle = u.username || (u.user && u.user.username);
+        if (!handle || seen[handle.toLowerCase()]) continue;
+        seen[handle.toLowerCase()] = true;
+        accounts.push({ u: handle, n: u.full_name || (u.user && u.user.full_name) || '', id: String(u.pk || (u.user && u.user.pk) || '') || undefined });
+      }
+      ctx.progress(kind, accounts.length, 'API');
+      pages++;
+      maxId = json.next_max_id || null;
+      if (!maxId || users.length === 0) return { pages: pages, complete: true };
+      await ctx.delay();
+    }
+    return { pages: pages, complete: false };
+  }
 
   var P = {
     id: 'threads',
@@ -121,37 +157,17 @@
       var csrf = ctx.readCookie('csrftoken') || '';
       await root.SURUtil.assertLoginMatches('https://www.threads.com', uid,
         { 'x-ig-app-id': '238260118697367', 'x-csrftoken': csrf }, ctx.me);
+      // 이 API 는 요청마다 순서를 다시 섞어(follow_ranking_token) 페이지끼리 겹치고 그만큼 빠집니다.
+      // 한 바퀴 돈 뒤 프로필 숫자에 못 미치면 몇 바퀴 더 돌아 합칩니다.
       var accounts = [];
-      var maxId = null;
+      var seen = Object.create(null);
       var pages = 0;
       var complete = false;
-
-      while (pages < MAX_PAGES) {
-        if (ctx.shouldStop()) throw new Error('STOPPED');
-        var url = 'https://www.threads.com/api/v1/friendships/' + encodeURIComponent(uid) + '/' + kind + '/?count=50';
-        if (maxId) url += '&max_id=' + encodeURIComponent(maxId);
-        var json = await ctx.fetchJson(url, {
-          headers: {
-            'x-ig-app-id': '238260118697367',
-            'x-csrftoken': csrf,
-            'x-fb-lsd': ctx.readCookie('lsd') || '',
-            'x-asbd-id': '129477'
-          },
-          retries: 1
-        });
-        var users = json.users || json.followers || json.following || [];
-        if (!Array.isArray(users)) throw new Error('예상치 못한 API 응답입니다.');
-        for (var i = 0; i < users.length; i++) {
-          var u = users[i];
-          var handle = u.username || (u.user && u.user.username);
-          if (!handle) continue;
-          accounts.push({ u: handle, n: u.full_name || (u.user && u.user.full_name) || '', id: String(u.pk || (u.user && u.user.pk) || '') || undefined });
-        }
-        ctx.progress(kind, accounts.length, 'API');
-        pages++;
-        maxId = json.next_max_id || null;
-        if (!maxId || users.length === 0) { complete = true; break; }
-        await ctx.delay();
+      for (var pass = 0; pass < MAX_PASSES; pass++) {
+        if (pass > 0 && (!complete || !ctx.expected || ctx.meetsExpected(accounts.length))) break;
+        var r = await onePass(kind, ctx, uid, csrf, accounts, seen, MAX_PAGES);
+        pages += r.pages;
+        complete = r.complete;
       }
       return { accounts: accounts, complete: complete, pageCount: pages };
     },

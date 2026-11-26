@@ -85,6 +85,8 @@
       fetchJson: U.fetchJson,
       readCookie: U.readCookie,
       delay: function () { return U.safeDelay(CFG.delayMin || 800, CFG.delayMax || 1500); },
+      expected: CFG.expected || null,
+      meetsExpected: function (n) { return U.meetsExpected(n, CFG.expected || null); },
       onHidden: function () {
         post('phase', { kind: kind, phase: 'dom', message: '탭이 화면에 보이지 않아 목록 로딩이 멈췄습니다. 이 탭을 앞에 띄워 두세요.' });
       },
@@ -118,8 +120,9 @@
               notes: notes
             });
             return;
+          } else {
+            notes.push('API 응답이 비어 있어 화면(DOM) 수집으로 전환합니다.');
           }
-          notes.push('API 응답이 비어 있어 화면(DOM) 수집으로 전환합니다.');
         } catch (e) {
           if (e && e.message === 'STOPPED') {
             post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
