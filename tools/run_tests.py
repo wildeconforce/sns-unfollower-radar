@@ -379,7 +379,8 @@ def test_app():
     ctx = app_ctx()
     errors = [l for l in out(ctx) if "ERROR" in l.upper()]
     ok("로드 시 JS 오류 없음 (데모 전)", not errors, str(errors[:2]))
-    ok("광고 미리보기 모드", q(ctx, "document.body.classList.contains('ads-preview')") is True)
+    ok("광고 단위 미설정 → 자리 숨김", q(ctx, "document.body.classList.contains('ads-preview')") is False and
+       q(ctx, "Array.prototype.every.call(document.querySelectorAll('.ad-slot'), function (s) { return s.hidden; })") is True)
     ok("결과 영역 초기 숨김", q(ctx, "document.getElementById('results').hidden") is True)
 
     q(ctx, "document.getElementById('demoBtn').click()")

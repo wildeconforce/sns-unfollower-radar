@@ -11,7 +11,7 @@
      자세한 절차는 ADSENSE_SETUP.md 참고.
    -------------------------------------------------------------------------- */
 const ADS_CONFIG = {
-  client: 'ca-pub-XXXXXXXXXXXXXXXX',      // ← YOUR_ADSENSE_CLIENT_ID
+  client: 'ca-pub-1141066737443335',      // wildeconforce.com 게시자 ID (자동 광고는 index.html 에서 로드)
   slots: {
     top: 'YOUR_SLOT_ID_TOP',              // ← 상단 반응형 배너
     infeed: 'YOUR_SLOT_ID_INFEED',        // ← 결과 중간 인피드
@@ -155,10 +155,18 @@ const COUPANG_CONFIG = {
   function initAds() {
     const slots = document.querySelectorAll('.ad-slot');
     if (!hasAdConfig()) {
-      document.body.classList.add('ads-preview');
+      // 수동 광고 단위가 없으면 자리를 숨깁니다(자동 광고는 index.html 의 스크립트가 맡음).
+      // 배치 확인은 주소 뒤에 ?ads=preview 를 붙여서 합니다.
+      const preview = /(?:\?|&)ads=preview\b/.test(location.search);
+      if (preview) document.body.classList.add('ads-preview');
       slots.forEach((slot) => {
         const ins = slot.querySelector('ins.adsbygoogle');
         if (ins) ins.remove();
+        if (!preview) {
+          slot.hidden = true;
+          const wrap = slot.parentElement;
+          if (wrap && (wrap.classList.contains('ad-top') || wrap.classList.contains('ad-infeed'))) wrap.hidden = true;
+        }
       });
       return;
     }
@@ -169,16 +177,17 @@ const COUPANG_CONFIG = {
       ins.setAttribute('data-ad-client', ADS_CONFIG.client);
       ins.setAttribute('data-ad-slot', ADS_CONFIG.slots[key]);
     });
+    const loaded = document.querySelector('script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]');
+    const push = () => document.querySelectorAll('ins.adsbygoogle').forEach(() => {
+      try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
+    });
+    if (loaded) { push(); return; }
     const script = document.createElement('script');
     script.async = true;
     script.crossOrigin = 'anonymous';
     script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(ADS_CONFIG.client);
     document.head.appendChild(script);
-    script.addEventListener('load', () => {
-      document.querySelectorAll('ins.adsbygoogle').forEach(() => {
-        try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
-      });
-    });
+    script.addEventListener('load', push);
   }
 
   /* ---------------------------------------------------------------- coupang */
@@ -625,8 +634,18 @@ const COUPANG_CONFIG = {
   /* ---------------------------------------------------------------- hash */
   const HASH_ERROR = '공유 링크의 데이터를 해석하지 못했습니다. 링크가 잘렸는지 확인해 주세요.';
 
+  /** 첫 로드 때는 index.html 이 주소에서 미리 빼 둔 값을, 그 뒤(hashchange)는 현재 주소를 씁니다. */
+  function takeHash() {
+    if (typeof window.__SUR_HASH__ === 'string') {
+      const h = window.__SUR_HASH__;
+      window.__SUR_HASH__ = undefined;
+      return h;
+    }
+    return location.hash || '';
+  }
+
   function readHashReport() {
-    const hash = (location.hash || '').replace(/^#/, '');
+    const hash = takeHash().replace(/^#/, '');
     if (!hash) return null;
     const m = /(?:^|&)report=([^&]*)/.exec(hash);
     if (!m) return null;
