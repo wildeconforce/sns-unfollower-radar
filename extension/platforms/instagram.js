@@ -61,6 +61,15 @@
       var info = await profileInfo(me);
       // 프로필 주인과 로그인 계정이 다르면 목록 API 는 로그인 계정의 목록을 돌려줍니다 → 스캔하면 안 됩니다.
       if (info.id && uid && info.id !== String(uid)) out.mismatch = true;
+      // API 로 확인하지 못하면 화면으로: 남의 프로필이면 헤더에 "팔로우/메시지 보내기"만 있고 "프로필 편집"이 없습니다.
+      if (!info.id) {
+        for (var w = 0; w < 20; w++) {
+          var own = headerOwnership();
+          if (own === 'other') out.mismatch = true;
+          if (own) break;
+          await U.sleep(250);
+        }
+      }
       if (typeof info.followers === 'number') out.followers = { n: info.followers, exact: true };
       if (typeof info.following === 'number') out.following = { n: info.following, exact: true };
       if (uid && (!out.followers || !out.following)) {
@@ -204,6 +213,24 @@
     } catch (e) { info = {}; }
     root[key] = info;
     return info;
+  }
+
+  /** 프로필 헤더 버튼으로 본 주인: 'own' | 'other' | '' (판단 불가) */
+  function headerOwnership() {
+    var header = document.querySelector('main header') || document.querySelector('header');
+    if (!header) return '';
+    if (header.querySelector('a[href*="/accounts/edit"]')) return 'own';
+    var OWN = { '프로필 편집': 1, 'edit profile': 1 };
+    var OTHER = { '팔로우': 1, 'follow': 1, '맞팔로우하기': 1, 'follow back': 1, '팔로잉': 1, 'following': 1,
+      '요청됨': 1, 'requested': 1, '메시지 보내기': 1, 'message': 1 };
+    var other = false;
+    var nodes = header.querySelectorAll('a, button, [role="button"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var t = String(nodes[i].textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (OWN[t]) return 'own';
+      if (OTHER[t]) other = true;
+    }
+    return other ? 'other' : '';
   }
 
   /** 프로필 헤더의 팔로워/팔로잉 링크 숫자. span[title] 에는 줄이지 않은 정확한 수가 들어 있습니다. */
