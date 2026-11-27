@@ -32,7 +32,7 @@
 
   function clearSnapshots() {
     chrome.storage.local.get(null, (all) => {
-      const keys = Object.keys(all || {}).filter((k) => k.indexOf('snap:') === 0 || k.indexOf('pend:') === 0 || k.indexOf('result:') === 0 || k === 'scanState');
+      const keys = Object.keys(all || {}).filter((k) => k.indexOf('snap:') === 0 || k.indexOf('pend:') === 0 || k.indexOf('result:') === 0 || k.indexOf('me:') === 0 || k.indexOf('unf:') === 0 || k === 'scanState');
       chrome.storage.local.remove(keys, () => {
         $('clearMsg').textContent = keys.length + '개 항목을 삭제했습니다.';
         setTimeout(() => { $('clearMsg').textContent = ''; }, 3000);

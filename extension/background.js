@@ -196,12 +196,14 @@ async function probeCounts(s) {
       func: async (platform, me) => {
         const P = (window.__SUR_PLATFORMS__ || {})[platform];
         if (!P || typeof P.profileCounts !== 'function') return null;
-        try { return await P.profileCounts(me); } catch (e) { return null; }
+        let owner = '';
+        try { owner = typeof P.loginId === 'function' ? String(P.loginId() || '') : ''; } catch (e) { owner = ''; }
+        try { return Object.assign({}, await P.profileCounts(me), { owner: owner }); } catch (e) { return { owner: owner }; }
       },
       args: [s.platform, s.me]
     });
     const r = out && out[0] && out[0].result;
-    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch } : none;
+    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch, owner: r.owner || '' } : none;
   } catch (e) {
     return none;
   }
@@ -275,10 +277,14 @@ function collectKind(s, kind) {
 
 let reportChannel = null; // 미사용(향후 확장용)
 
+const SCAN_PLATFORMS = ['instagram', 'threads', 'x'];
+
 async function runScan(tabId, platform, me) {
   if (session && session.status === 'running') {
     throw new Error('이미 스캔이 진행 중입니다. 먼저 중단해 주세요.');
   }
+  if (SCAN_PLATFORMS.indexOf(platform) === -1) throw new Error('지원하지 않는 플랫폼입니다.');
+  if (unfollowBusy) throw new Error('언팔을 처리하는 중입니다. 잠시 뒤 다시 시도해 주세요.');
   session = {
     runId: 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     tabId: tabId,
@@ -300,6 +306,7 @@ async function runScan(tabId, platform, me) {
 
   try {
     session.expected = await probeCounts(session);
+    session.ownerId = session.expected.owner || '';
     if (session.expected.mismatch) {
       throw new Error('지금 로그인된 계정이 @' + me + ' 가 아닙니다. 브라우저에서 @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.');
     }
@@ -433,6 +440,7 @@ async function finalize(isError) {
     following: data.following,
     method: s.method,
     expected: s.expected || {},
+    ownerId: s.ownerId || '',
     complete: s.completed,
     notes: s.notes,
     partial: isPartial,
@@ -494,7 +502,17 @@ async function navigateTab(tabId, url) {
 
 async function unfollowOne(msg) {
   if (session && session.status === 'running') return { ok: false, error: '스캔이 끝난 뒤에 언팔할 수 있습니다.' };
+  // 잠금은 await 전에 겁니다. (동시에 여러 번 눌러 간격·하루 상한을 건너뛰지 못하도록)
   if (unfollowBusy) return { ok: false, error: '앞의 언팔을 처리하는 중입니다.' };
+  unfollowBusy = true;
+  try {
+    return await unfollowLocked(msg);
+  } finally {
+    unfollowBusy = false;
+  }
+}
+
+async function unfollowLocked(msg) {
   const platform = msg.platform;
   const acc = msg.account || {};
   if (!acc.u || ['instagram', 'threads', 'x'].indexOf(platform) === -1) return { ok: false, error: '언팔할 수 없는 계정입니다.' };
@@ -518,7 +536,6 @@ async function unfollowOne(msg) {
     return { ok: false, error: (U.PLATFORMS[platform] || {}).label + ' 탭에서 팝업을 열고 눌러 주세요.' };
   }
 
-  unfollowBusy = true;
   try {
     // X·인스타는 그 사람 프로필의 버튼을 누르는 방식이라 먼저 프로필로 이동합니다.
     if (platform === 'x' || platform === 'instagram') await navigateTab(tab.id, U.profileUrl(platform, target.u));
@@ -530,18 +547,18 @@ async function unfollowOne(msg) {
     const out = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       world: 'MAIN',
-      func: async (p, a, me) => {
+      func: async (p, a, me, owner) => {
         const P = (window.__SUR_PLATFORMS__ || {})[p];
         if (!P || typeof P.unfollow !== 'function') return { ok: false, error: '이 플랫폼은 언팔을 지원하지 않습니다.' };
-        try { return await P.unfollow(a, me); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
+        try { return await P.unfollow(a, me, owner); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
       },
-      args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me]
+      args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me, result.ownerId || '']
     });
     const res = (out && out[0] && out[0].result) || { ok: false, error: '응답이 없습니다.' };
     // 실패해도 요청은 나갔을 수 있으므로 간격은 지킵니다.
     rec.last = Date.now();
+    if (res.ok || res.attempted) rec.count += 1;
     if (res.ok) {
-      rec.count += 1;
       // 결과에서도 빼서 목록이 바로 맞게 보이도록 합니다. (스냅샷은 다음 스캔에서 갱신)
       result.following = following.filter((a) => a.u !== target.u);
       const cmp = CMP.compare({ followers: result.followers, following: result.following });
@@ -557,8 +574,6 @@ async function unfollowOne(msg) {
     rec.last = Date.now();
     await setLocal({ [key]: rec });
     return { ok: false, error: e && e.message ? e.message : String(e) };
-  } finally {
-    unfollowBusy = false;
   }
 }
 
@@ -570,7 +585,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // 주입된 수집기에서 올라오는 메시지
   if (msg.from === 'sur-bridge') {
-    handleCollectorMessage(msg);
+    handleCollectorMessage(msg, sender);
     return;
   }
 
@@ -610,10 +625,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-function handleCollectorMessage(msg) {
+const HANDLE_RE = /^[A-Za-z0-9._]{1,60}$/;
+
+/** 수집기가 올린 계정 목록에서 핸들 형식이 맞는 것만 남깁니다 */
+function cleanAccounts(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 50000; i++) {
+    const a = list[i];
+    if (!a || typeof a.u !== 'string' || !HANDLE_RE.test(a.u)) continue;
+    const acc = { u: a.u, n: typeof a.n === 'string' ? a.n.slice(0, 120) : '' };
+    if (a.id !== undefined && a.id !== null && /^\d{1,25}$/.test(String(a.id))) acc.id = String(a.id);
+    out.push(acc);
+  }
+  return out;
+}
+
+function handleCollectorMessage(msg, sender) {
   if (!session || !pending) return;
+  if (!sender || !sender.tab || sender.tab.id !== session.tabId || sender.frameId !== 0) return;
   const p = msg.payload || {};
-  if (p.runId && p.runId !== session.runId) return;
+  if (p.runId !== session.runId) return;
 
   if (msg.type === 'progress') {
     session.collected[p.kind] = p.count;
@@ -648,7 +680,8 @@ function handleCollectorMessage(msg) {
     if (!cur || cur.kind !== p.kind) return;
     pending = null;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-    cur.resolve({ accounts: p.accounts || [], method: p.method, complete: p.complete, notes: p.notes || [] });
+    cur.resolve({ accounts: cleanAccounts(p.accounts), method: p.method, complete: p.complete,
+      notes: Array.isArray(p.notes) ? p.notes.map(String).slice(0, 50) : [] });
     return;
   }
 

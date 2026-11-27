@@ -6,8 +6,7 @@
   "description": "Threads·Instagram·X에서 비맞팔, 새로 뒷삭한 계정, 상대만 팔로우한 계정을 내 브라우저 안에서만 찾아냅니다.",
   "permissions": [
     "storage",
-    "scripting",
-    "tabs"
+    "scripting"
   ],
   "host_permissions": [
     "https://www.threads.com/*",

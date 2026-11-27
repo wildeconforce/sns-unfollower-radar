@@ -48,6 +48,7 @@ function xProfile() {
   if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
   const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
   return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+  <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
   <div data-testid="primaryColumn">
     <a href="/testme/following"><span>${p.following}</span> <span>Following</span></a>
     <a href="/testme/verified_followers"><span>${p.followers}</span> <span>Followers</span></a>
@@ -219,6 +220,13 @@ function threadsPage() {
   ok('20초 안에 또 누르면 막힘', u2.res.ok === false && u2.res.waitSec > 0, u2.res);
   const u3 = await unfollow('f039');
   ok('팔로잉에 없는 계정은 거절', u3.res.ok === false && /팔로잉 목록에 없습니다/.test(u3.res.error || ''), u3.res);
+  ok('스캔한 로그인 계정 기록 (ownerId)', r.result.ownerId === 'testme', r.result.ownerId);
+
+  // 동시에 두 번 눌러도 한 번만 실행 (간격 기록을 지우고 두 요청을 한꺼번에 보냄)
+  await ctl.evaluate(() => chrome.storage.local.remove(['unf:x']));
+  const both = await Promise.all([unfollow('g001'), unfollow('g002')]);
+  const oks = both.filter((b) => b.res.ok).length;
+  ok('동시 호출은 하나만 통과', oks === 1 && both.some((b) => /처리하는 중/.test(b.res.error || '')), both.map((b) => b.res));
   await x.close();
 
   // ------------------------------------------------------------------ Threads (API 500 → 화면 수집)

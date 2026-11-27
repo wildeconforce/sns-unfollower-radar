@@ -165,12 +165,13 @@
      * 한 명 언팔. 사용자가 팝업에서 그 계정을 직접 눌렀을 때만 불립니다(일괄 언팔 없음).
      * @returns {Promise<{ok:boolean, error?:string}>}
      */
-    unfollow: async function (acc, me) {
+    /** 지금 로그인된 계정의 식별값 (스캔 때 저장해 두고 언팔 때 같은지 확인) */
+    loginId: function () { return root.SURUtil.readCookie('ds_user_id') || ''; },
+
+    unfollow: async function (acc, me, owner) {
       var U = root.SURUtil;
-      var uid = U.readCookie('ds_user_id');
-      if (!uid) return { ok: false, error: '인스타그램 로그인 세션을 찾지 못했습니다.' };
-      var mine = await profileInfo(me);
-      if (mine.id && mine.id !== String(uid)) return { ok: false, error: loginMismatch(me) };
+      var uid = P.loginId();
+      if (!uid || !owner || String(uid) !== String(owner)) return { ok: false, error: '스캔할 때와 지금 로그인된 계정이 다르거나 확인할 수 없습니다. 다시 스캔한 뒤 시도해 주세요.' };
       // 언팔 요청 주소(api/v1 destroy, web/friendships)는 웹 세션에서 HTML 을 돌려줘 막혀 있습니다(11-28 실계정 확인).
       // 그래서 그 사람 프로필의 "팔로잉" → "팔로우 취소" 를 사람처럼 누릅니다. 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
       var D = root.SURDOM;
@@ -183,8 +184,8 @@
       // 화면에 보이는 글자만 비교합니다. (버튼 속 화살표 아이콘의 숨은 제목이 textContent 에 섞임)
       var text = function (el) { return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
       var headerButton = function (labels) {
-        // 프로필 머리 부분. header 태그가 없는 화면도 있어 본문에서 처음 나오는 버튼을 씁니다(추천 목록은 그 아래).
-        var header = document.querySelector('main header') || document.querySelector('header') || document.querySelector('main');
+        // 프로필 머리 부분(header)의 버튼만 봅니다. 못 찾으면 누르지 않고 멈춥니다.
+        var header = document.querySelector('main header') || document.querySelector('header');
         if (!header) return null;
         var nodes = header.querySelectorAll('button, [role="button"]');
         for (var i = 0; i < nodes.length; i++) if (labels[text(nodes[i])]) return nodes[i];
@@ -205,12 +206,13 @@
       var item = await D.waitFor(function () { return dialogButton(UNFOLLOW); }, 5000, 200);
       if (!item) return { ok: false, error: '팔로우 취소 메뉴가 뜨지 않았습니다.' };
       item.click();
+      // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
       // 비공개 계정은 한 번 더 확인을 묻습니다.
       await U.sleep(800);
       var again = dialogButton(UNFOLLOW);
       if (again) again.click();
       var done = await D.waitFor(function () { return headerButton(FOLLOW); }, 6000, 250);
-      return done ? { ok: true } : { ok: false, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
+      return done ? { ok: true } : { ok: false, attempted: true, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
     },
 
     domCollect: async function (kind, ctx) {

@@ -154,7 +154,7 @@ const COUPANG_CONFIG = {
 
   function initAds() {
     const slots = document.querySelectorAll('.ad-slot');
-    if (!hasAdConfig()) {
+    if (!hasAdConfig() || window.__SUR_NO_THIRD_PARTY__) {
       // 수동 광고 단위가 없으면 자리를 숨깁니다(자동 광고는 index.html 의 스크립트가 맡음).
       // 배치 확인은 주소 뒤에 ?ads=preview 를 붙여서 합니다.
       const preview = /(?:\?|&)ads=preview\b/.test(location.search);
@@ -708,7 +708,11 @@ const COUPANG_CONFIG = {
     // 확장프로그램이 넘긴 결과 (#report=...)
     const fromHash = applyHashReport();
     // 같은 탭에서 다른 공유 링크로 이동하면(해시만 바뀜) 다시 렌더합니다.
-    window.addEventListener('hashchange', () => { applyHashReport(); });
+    window.addEventListener('hashchange', () => {
+      // 광고·분석이 이미 붙은 뒤에 결과 링크가 들어오면, 그것들 없이 다시 엽니다.
+      if (/report=/.test(location.hash || '') && window.__SUR_NO_THIRD_PARTY__ === false) { location.reload(); return; }
+      applyHashReport();
+    });
     if (fromHash) el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     // 파일 선택/드래그

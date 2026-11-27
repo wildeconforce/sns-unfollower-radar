@@ -10,7 +10,7 @@
   window.__SUR_BRIDGE_READY__ = true;
 
   window.addEventListener('message', function (ev) {
-    if (!ev || !ev.data || ev.data.source !== SOURCE || ev.data.dir !== 'up') return;
+    if (!ev || ev.source !== window || !ev.data || ev.data.source !== SOURCE || ev.data.dir !== 'up') return;
     var msg = {
       from: 'sur-bridge',
       type: ev.data.type,

@@ -87,6 +87,11 @@ const IG_ZIP = {
   ok('결과 렌더', (await text(p, 'numFollowers')) === '2' && (await text(p, 'numLost')) === '1');
   ok('렌더 후 주소창에서 결과 데이터 제거', (await p.evaluate(() => location.hash)) === '', await p.evaluate(() => location.href));
   ok('안내 문구', (await text(p, 'dzStatus')).indexOf('주소창의 결과 데이터는 지웠습니다') !== -1);
+  const thirdParty = (pg) => pg.evaluate(() => document.querySelectorAll('script[src*="googlesyndication"], script[src*="googletagmanager"]').length);
+  ok('확장 결과를 볼 때는 광고·분석 스크립트를 안 불러옴', (await thirdParty(p)) === 0, await thirdParty(p));
+  await p.close();
+  p = await open('');
+  ok('일반 방문에는 광고·분석 스크립트를 불러옴', (await thirdParty(p)) >= 2, await thirdParty(p));
   await p.close();
 
   console.log('\n[3] 악성 #report 링크');

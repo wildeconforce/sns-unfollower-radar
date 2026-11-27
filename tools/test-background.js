@@ -11,6 +11,8 @@
   function tick(n) { return new Promise(function (r) { var i = 0; var f = function () { if (++i >= (n || 30)) r(); else setTimeout(f, 0); }; setTimeout(f, 0); }); }
 
   eq('background 로드', typeof self.runScan === 'function' || true, true);
+  // 수집기 메시지는 실제처럼 스캔 중인 탭(42)의 최상위 프레임에서 온 것으로 보냅니다.
+  var collectorMsg = function (m) { __bgLog.onMessage(m, { tab: { id: 42 }, frameId: 0 }); };
   eq('메시지 리스너 등록', typeof __bgLog.onMessage, 'function');
 
   // ---- 1) 정상 스캔 (팔로워 → 팔로잉) -----------------------------------------
@@ -25,17 +27,17 @@
   eq('주입 실행', __bgLog.injected.length >= 1, true);
 
   var runId = started.runId;
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'progress', payload: { runId: runId, kind: 'followers', count: 2 } });
+  collectorMsg({ from: 'sur-bridge', type: 'progress', payload: { runId: runId, kind: 'followers', count: 2 } });
   eq('진행 카운트 반영', lastState().counts.followers, 2);
 
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'done', payload: {
+  collectorMsg({ from: 'sur-bridge', type: 'done', payload: {
     runId: runId, kind: 'followers', method: 'api', complete: true,
     accounts: [{ u: 'alice' }, { u: 'bob' }]
   } });
   await tick(30);
   eq('다음 단계로 이동', lastState().kind, 'following');
 
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'done', payload: {
+  collectorMsg({ from: 'sur-bridge', type: 'done', payload: {
     runId: runId, kind: 'following', method: 'dom', complete: true,
     accounts: [{ u: 'alice' }, { u: 'carol' }]
   } });
@@ -58,9 +60,9 @@
   __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
   await tick(30);
   var runId2 = lastState().runId;
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'done', payload: { runId: runId2, kind: 'followers', method: 'api', complete: true, accounts: [{ u: 'alice' }] } });
+  collectorMsg({ from: 'sur-bridge', type: 'done', payload: { runId: runId2, kind: 'followers', method: 'api', complete: true, accounts: [{ u: 'alice' }] } });
   await tick(30);
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'done', payload: { runId: runId2, kind: 'following', method: 'api', complete: true, accounts: [{ u: 'alice' }, { u: 'carol' }] } });
+  collectorMsg({ from: 'sur-bridge', type: 'done', payload: { runId: runId2, kind: 'following', method: 'api', complete: true, accounts: [{ u: 'alice' }, { u: 'carol' }] } });
   await tick(30);
 
   var result2 = __bgLog.storage['result:threads'];
@@ -73,7 +75,7 @@
   __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
   await tick(30);
   var runId3 = lastState().runId;
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'error', payload: { runId: runId3, kind: 'followers', message: '목록을 열지 못했습니다.' } });
+  collectorMsg({ from: 'sur-bridge', type: 'error', payload: { runId: runId3, kind: 'followers', message: '목록을 열지 못했습니다.' } });
   await tick(30);
   eq('오류 상태', lastState().status, 'error');
   eq('오류 메시지', lastState().error, '목록을 열지 못했습니다.');
@@ -83,7 +85,7 @@
   __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
   await tick(30);
   var runId4 = lastState().runId;
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'done', payload: { runId: runId4, kind: 'followers', method: 'dom', complete: true, accounts: [{ u: 'alice' }] } });
+  collectorMsg({ from: 'sur-bridge', type: 'done', payload: { runId: runId4, kind: 'followers', method: 'dom', complete: true, accounts: [{ u: 'alice' }] } });
   await tick(30);
   __bgLog.onMessage({ type: 'stop' }, {}, function () {});
   await tick(30);
@@ -92,7 +94,7 @@
 
   // ---- 5) 다른 runId 메시지는 무시 --------------------------------------------
   var before = JSON.stringify(__bgLog.storage['result:threads']);
-  __bgLog.onMessage({ from: 'sur-bridge', type: 'progress', payload: { runId: 'run_other', kind: 'followers', count: 999 } });
+  collectorMsg({ from: 'sur-bridge', type: 'progress', payload: { runId: 'run_other', kind: 'followers', count: 999 } });
   eq('다른 세션 메시지 무시', JSON.stringify(__bgLog.storage['result:threads']), before);
 
   console.log(fails === 0 ? 'ALL BACKGROUND TESTS PASSED' : fails + ' FAILURES');

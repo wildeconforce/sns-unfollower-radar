@@ -72,14 +72,17 @@
      * 한 명 언팔. X 는 언팔 API 가 자주 바뀌어, 그 사람 프로필의 "팔로잉" 버튼을 눌러 확인까지 누릅니다.
      * 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
      */
-    unfollow: async function (acc, me) {
+    /** 지금 로그인된 계정의 핸들 (왼쪽 메뉴의 내 프로필 링크) */
+    loginId: function () {
+      var mine = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+      return mine ? String(mine.getAttribute('href') || '').replace(/^\//, '').toLowerCase() : '';
+    },
+
+    unfollow: async function (acc, me, owner) {
       var D = root.SURDOM;
       var U = root.SURUtil;
-      var mine = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
-      var myHandle = mine ? String(mine.getAttribute('href') || '').replace(/^\//, '') : '';
-      if (myHandle && me && myHandle.toLowerCase() !== String(me).toLowerCase()) {
-        return { ok: false, error: '로그인된 계정(@' + myHandle + ')이 @' + me + ' 가 아닙니다.' };
-      }
+      var cur = await D.waitFor(function () { return P.loginId(); }, 5000, 250);
+      if (!cur || !owner || cur !== String(owner).toLowerCase()) return { ok: false, error: '스캔할 때와 지금 로그인된 계정이 다르거나 확인할 수 없습니다. 다시 스캔한 뒤 시도해 주세요.' };
       if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
         return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
       }
@@ -98,9 +101,10 @@
       var confirm = await D.waitFor(function () { return document.querySelector('[data-testid="confirmationSheetConfirm"]'); }, 5000, 200);
       if (!confirm) return { ok: false, error: '언팔 확인 창이 뜨지 않았습니다.' };
       confirm.click();
+      // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
       var done = await D.waitFor(function () { return box.querySelector('[data-testid$="-follow"]') || header().querySelector('[data-testid$="-follow"]'); }, 6000, 250);
       await U.sleep(300);
-      return done ? { ok: true } : { ok: false, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
+      return done ? { ok: true } : { ok: false, attempted: true, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
     },
 
     domCollect: async function (kind, ctx) {

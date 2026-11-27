@@ -31,7 +31,7 @@
 
 <main class="container" style="max-width:780px;padding-top:48px;padding-bottom:60px">
   <h1 style="font-size:30px;margin-bottom:8px">개인정보처리방침</h1>
-  <p style="color:#5b6b82;font-size:14px">최종 수정일: 2026-11-25</p>
+  <p style="color:#5b6b82;font-size:14px">최종 수정일: 2026-11-28</p>
 
   <p><strong>뒷삭 레이더</strong>(이하 “도구”)는 SNS 팔로워·팔로잉 목록을 비교해 비맞팔·뒷삭 계정을 정리하는 도구이며, <strong>서버를 운영하지 않습니다.</strong></p>
 
@@ -42,7 +42,7 @@
     <li>위치 정보, 연락처, 사진첩 등 기기 데이터</li>
     <li>결제 정보</li>
   </ul>
-  <p>도구는 어떤 사이트에서도 로그인을 대신 수행하지 않으며, 인증 정보를 읽거나 저장하지 않습니다.</p>
+  <p>도구는 로그인을 대신 수행하지 않습니다. 확장프로그램은 사용자가 이미 로그인한 탭 안에서 그 사이트의 요청을 보낼 때 로그인 세션 쿠키(예: 계정 번호, CSRF 토큰)를 읽어 그 사이트에만 함께 보내며, 이 값을 저장하거나 다른 곳으로 보내지 않습니다.</p>
 
   <h2 style="font-size:20px;margin-top:34px">2. 처리하는 정보와 처리 위치</h2>
   <table class="table" style="border:1px solid #e6ebf2;border-radius:12px;overflow:hidden">
@@ -54,24 +54,30 @@
       <tr><td>공유 링크</td><td>결과 압축 문자열</td><td>URL의 <code>#</code> 뒤 (서버 기록 없음)</td></tr>
     </tbody>
   </table>
-  <p><strong>계정 목록은 외부 서버로 전송되지 않습니다.</strong> 웹 리포트는 정적 파일이며, 파일 내용을 받는 백엔드가 존재하지 않습니다.</p>
+  <p><strong>계정 목록은 운영자 서버로 전송되지 않습니다.</strong> 웹 리포트는 정적 파일이며, 파일 내용을 받는 백엔드가 존재하지 않습니다.</p>
+  <p>확장프로그램의 “웹 리포트에서 크게 보기”는 결과를 주소의 <code>#</code> 뒤에 담아 이 페이지를 엽니다. <code>#</code> 뒤의 내용은 서버로 전송되지 않으며, 이렇게 열린 경우 이 페이지는 <strong>광고·분석 스크립트를 불러오지 않습니다.</strong></p>
+
+  <h2 style="font-size:20px;margin-top:34px">2-1. 사용자가 요청한 동작 (언팔로우)</h2>
+  <p>사용자가 목록에서 특정 계정의 [언팔] 버튼을 두 번 누르면, 확장프로그램이 그 계정 한 명에 대해서만 해당 사이트에서 언팔로우를 실행합니다(Instagram·X 는 프로필의 버튼을 누르고, Threads 는 사이트의 언팔로우 요청을 보냅니다). 일괄·자동 언팔로우는 없으며, 계정 보호를 위해 20초 간격과 플랫폼별 하루 30명으로 제한됩니다.</p>
 
   <h2 style="font-size:20px;margin-top:34px">3. 확장프로그램 권한</h2>
   <ul class="checks">
     <li><code>storage</code> — 스캔 결과와 스냅샷을 기기에 저장</li>
     <li><code>scripting</code> — 사용자가 팝업을 연 탭에서 수집 코드를 실행</li>
-    <li><code>tabs</code> — 현재 탭 확인, 프로필/목록 페이지 이동</li>
-    <li><code>host_permissions</code> — threads.com, instagram.com, x.com, facebook.com의 본인 목록 읽기</li>
+    <li><code>host_permissions</code> — threads.com, instagram.com, x.com 에서 본인 목록을 읽고, 사용자가 누른 계정 한 명을 언팔로우</li>
   </ul>
 
   <h2 style="font-size:20px;margin-top:34px">4. 제3자</h2>
-  <p><strong>Google AdSense</strong>가 이 페이지에 광고를 표시합니다. Google은 광고 쿠키·식별자를 사용할 수 있으며 이는 Google의 개인정보처리방침을 따릅니다. 광고는 사용자의 계정 목록 데이터에 접근하지 않습니다. 방문 통계를 위해 <strong>Google Analytics</strong>를 사용하며, 이 역시 쿠키를 사용할 수 있고 계정 목록 데이터는 보내지 않습니다.</p>
+  <p>확장프로그램에는 광고·분석 코드가 없습니다. 웹 리포트 페이지(확장에서 넘어온 결과를 볼 때 제외)에는 <strong>Google AdSense</strong>가 광고를 표시합니다. Google은 광고 쿠키·식별자를 사용할 수 있으며 이는 Google의 개인정보처리방침을 따릅니다. 광고는 사용자의 계정 목록 데이터에 접근하지 않습니다. 방문 통계를 위해 <strong>Google Analytics</strong>를 사용하며, 이 역시 쿠키를 사용할 수 있고 계정 목록 데이터는 보내지 않습니다.</p>
+
+  <h2 style="font-size:20px;margin-top:34px">4-1. Chrome 웹 스토어 사용자 데이터 정책 준수</h2>
+  <p>확장프로그램이 다루는 정보의 사용은 Limited Use 요구 사항을 포함한 Chrome 웹 스토어 사용자 데이터 정책을 따릅니다. 데이터는 팔로우 관계 비교·정리라는 단일 목적에만 쓰며, 판매하거나 광고·신용 평가 등 다른 목적으로 쓰거나 사람이 열람하지 않습니다.</p>
 
   <h2 style="font-size:20px;margin-top:34px">5. 사용자의 권리</h2>
   <p>확장프로그램 설정에서 저장된 스냅샷·결과를 전부 삭제할 수 있고, 확장프로그램을 제거하면 <code>chrome.storage.local</code> 데이터가 함께 삭제됩니다. 웹 리포트의 <code>localStorage</code>는 브라우저의 사이트 데이터 삭제로 제거됩니다.</p>
 
   <h2 style="font-size:20px;margin-top:34px">6. 문의</h2>
-  <p>이메일: (운영자 이메일을 입력하세요)</p>
+  <p>이메일: <a href="mailto:vericum@wildeconforce.com">vericum@wildeconforce.com</a></p>
 
   <p style="margin-top:36px"><a class="btn primary" href="/unfollower-report/">도구로 돌아가기</a></p>
 </main>

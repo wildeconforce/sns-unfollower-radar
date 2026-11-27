@@ -3,14 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>
-  /* 확장이 넘긴 결과(#report=…)는 광고·분석 스크립트가 읽기 전에 주소에서 빼 둡니다. app.js 가 이어 받습니다. */
-  (function () { try { var h = location.hash || ''; if (/report=/.test(h)) { window.__SUR_HASH__ = h; history.replaceState(null, '', location.pathname + location.search); } } catch (e) {} })();
-</script>
 <meta name="google-adsense-account" content="ca-pub-1141066737443335">
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1141066737443335" crossorigin="anonymous"></script>
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-W824RRMKEE"></script>
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-W824RRMKEE');</script>
+<script>
+  /* 확장이 넘긴 결과(#report=…)를 볼 때는 주소에서 결과를 빼 두고(app.js 가 이어 받음),
+     광고·분석 스크립트를 아예 불러오지 않습니다. 그 밖의 방문에만 애드센스 자동 광고와 GA 를 붙입니다. */
+  (function () {
+    var report = false;
+    try {
+      var h = location.hash || '';
+      if (/report=/.test(h)) { report = true; window.__SUR_HASH__ = h; history.replaceState(null, '', location.pathname + location.search); }
+    } catch (e) { /* noop */ }
+    window.__SUR_NO_THIRD_PARTY__ = report;
+    if (report) return;
+    function add(src, cross) {
+      var s = document.createElement('script');
+      s.async = true; s.src = src;
+      if (cross) s.crossOrigin = 'anonymous';
+      document.head.appendChild(s);
+    }
+    add('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1141066737443335', true);
+    add('https://www.googletagmanager.com/gtag/js?id=G-W824RRMKEE');
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    window.gtag('js', new Date());
+    window.gtag('config', 'G-W824RRMKEE');
+  })();
+</script>
 <title>뒷삭 레이더 — SNS 비맞팔·뒷삭(언팔로우) 찾기 무료 도구</title>
 <meta name="description" content="Threads·Instagram·X·Facebook에서 나만 팔로우한 계정(비맞팔), 새로 나를 언팔로우한 계정(뒷삭), 상대만 팔로우한 계정을 1초 만에 정리합니다. 파일은 서버로 전송되지 않고 브라우저 안에서만 분석됩니다.">
 <meta name="keywords" content="뒷삭, 언팔로우 확인, 비맞팔 찾기, 맞팔 확인, 인스타그램 맞팔, 스레드 맞팔, 트위터 맞팔, 팔로워 정리">

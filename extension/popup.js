@@ -47,8 +47,7 @@
   const PLATFORM_LABEL = {
     threads: 'Threads',
     instagram: 'Instagram',
-    x: 'X (Twitter)',
-    facebook: 'Facebook'
+    x: 'X (Twitter)'
   };
 
   function profileLink(platform, handle) {
@@ -56,7 +55,6 @@
       case 'threads': return 'https://www.threads.com/@' + handle;
       case 'instagram': return 'https://www.instagram.com/' + handle + '/';
       case 'x': return 'https://x.com/' + handle;
-      case 'facebook': return 'https://www.facebook.com/' + handle;
       default: return '#';
     }
   }
@@ -178,9 +176,6 @@
         tryPatterns(info.ogUrl, [/instagram\.com\/([A-Za-z0-9._]+)\/?$/]) ||
         tryPatterns(info.path, [/^\/([A-Za-z0-9._]+)\/?$/]) ||
         tryPatterns(info.title, [/\(@([A-Za-z0-9._]+)\)/]);
-    } else if (platform === 'facebook') {
-      handle = tryPatterns(info.ogUrl, [/facebook\.com\/([A-Za-z0-9._-]{3,50})/]) ||
-        tryPatterns(info.path, [/^\/([A-Za-z0-9._-]{3,50})(?:\/(?:followers|following))?\/?$/]);
     }
     // 내비게이션 프로필 링크 폴백
     if (!handle && info.navCandidates) {
@@ -412,7 +407,7 @@
       if (res && res.ok) {
         btn.textContent = '언팔함';
         btn.classList.add('done');
-        showNotice('@' + acc.u + ' 언팔했습니다. 오늘 ' + res.left + '명 더 할 수 있어요(다음은 ' + res.gapSec + '초 뒤).', '');
+        showNotice('@' + acc.u + ' 언팔했습니다. 오늘 ' + (PLATFORM_LABEL[state.result.platform] || '') + '에서 ' + res.left + '명 더 할 수 있어요(다음은 ' + res.gapSec + '초 뒤).', '');
         const d = await storageGet(['result:' + state.result.platform]);
         if (d['result:' + state.result.platform]) state.result = d['result:' + state.result.platform];
         return;

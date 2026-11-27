@@ -42,7 +42,6 @@
       case 'threads': return 'https://www.threads.com/@' + me;
       case 'instagram': return 'https://www.instagram.com/' + me + '/';
       case 'x': return 'https://x.com/' + me;
-      case 'facebook': return 'https://www.facebook.com/' + me;
       default: return '';
     }
   }
@@ -53,7 +52,6 @@
       case 'threads': return 'https://www.threads.com/@' + me;
       case 'instagram': return 'https://www.instagram.com/' + me + '/';
       case 'x': return 'https://x.com/' + me + '/' + kind;
-      case 'facebook': return 'https://www.facebook.com/' + me + '/' + kind;
       default: return '';
     }
   }
