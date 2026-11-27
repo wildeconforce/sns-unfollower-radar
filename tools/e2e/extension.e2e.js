@@ -48,11 +48,14 @@ function xProfile() {
   if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
   const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
   return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
-  <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
   <div data-testid="primaryColumn">
     <a href="/testme/following"><span>${p.following}</span> <span>Following</span></a>
     <a href="/testme/verified_followers"><span>${p.followers}</span> <span>Followers</span></a>
-  </div></body></html>`;
+  </div>
+  <script>
+    // 실제 X 처럼 왼쪽 메뉴(내 프로필 링크)를 늦게 그립니다.
+    setTimeout(function () { var a = document.createElement('a'); a.setAttribute('data-testid', 'AppTabBar_Profile_Link'); a.href = '/testme'; a.textContent = 'me'; document.body.appendChild(a); }, 1500);
+  </script></body></html>`;
 }
 
 function xPage(list, stallAt, stallMs) {

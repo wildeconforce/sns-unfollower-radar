@@ -196,9 +196,16 @@ async function probeCounts(s) {
       func: async (platform, me) => {
         const P = (window.__SUR_PLATFORMS__ || {})[platform];
         if (!P || typeof P.profileCounts !== 'function') return null;
+        let counts = {};
+        try { counts = (await P.profileCounts(me)) || {}; } catch (e) { counts = {}; }
+        // 로그인 계정은 화면이 다 그려진 뒤(숫자를 읽은 뒤)에 읽습니다. X 는 왼쪽 메뉴가 늦게 그려집니다.
         let owner = '';
-        try { owner = typeof P.loginId === 'function' ? String(P.loginId() || '') : ''; } catch (e) { owner = ''; }
-        try { return Object.assign({}, await P.profileCounts(me), { owner: owner }); } catch (e) { return { owner: owner }; }
+        for (let i = 0; i < 20 && !owner; i++) {
+          try { owner = typeof P.loginId === 'function' ? String(P.loginId() || '') : ''; } catch (e) { owner = ''; }
+          if (!owner && typeof P.loginId === 'function') await new Promise((r) => setTimeout(r, 250));
+          else break;
+        }
+        return Object.assign({}, counts, { owner: owner });
       },
       args: [s.platform, s.me]
     });
