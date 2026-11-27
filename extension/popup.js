@@ -525,6 +525,7 @@
 
   (async function boot() {
     document.querySelector('.stat[data-tab="notFollowingBack"]').classList.add('active');
+    try { $('verLabel').textContent = 'v' + chrome.runtime.getManifest().version; } catch (e) { /* noop */ }
     await initTab();
     const current = await send({ type: 'getState' });
     if (current && current.state) applyState(current.state);
