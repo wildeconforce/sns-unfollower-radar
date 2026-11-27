@@ -8,8 +8,8 @@
   var PLATFORMS = {
     threads: { id: 'threads', label: 'Threads', color: '#000000', accent: '#111827', hosts: ['threads.com', 'threads.net'] },
     instagram: { id: 'instagram', label: 'Instagram', color: '#d62976', accent: '#c13584', hosts: ['instagram.com'] },
-    x: { id: 'x', label: 'X (Twitter)', color: '#0f172a', accent: '#0f172a', hosts: ['x.com', 'twitter.com'] },
-    facebook: { id: 'facebook', label: 'Facebook', color: '#1877f2', accent: '#1877f2', hosts: ['facebook.com'] }
+    x: { id: 'x', label: 'X (Twitter)', color: '#0f172a', accent: '#0f172a', hosts: ['x.com', 'twitter.com'] }
+    // Facebook 수집기(platforms/facebook.js)는 실계정 검증 전이라 출시본에서 뺐습니다.
   };
 
   function detectPlatformFromUrl(url) {

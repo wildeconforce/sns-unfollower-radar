@@ -161,6 +161,33 @@
       return { accounts: accounts, complete: complete, pageCount: pages };
     },
 
+    /**
+     * 한 명 언팔. 사용자가 팝업에서 그 계정을 직접 눌렀을 때만 불립니다(일괄 언팔 없음).
+     * @returns {Promise<{ok:boolean, error?:string}>}
+     */
+    unfollow: async function (acc, me) {
+      var U = root.SURUtil;
+      var uid = U.readCookie('ds_user_id');
+      if (!uid) return { ok: false, error: '인스타그램 로그인 세션을 찾지 못했습니다.' };
+      var mine = await profileInfo(me);
+      if (mine.id && mine.id !== String(uid)) return { ok: false, error: loginMismatch(me) };
+      var id = acc.id;
+      if (!id) {
+        var info = await profileInfo(acc.u);
+        id = info.id;
+      }
+      if (!id) return { ok: false, error: '@' + acc.u + ' 계정 정보를 찾지 못했습니다.' };
+      var json = await U.fetchJson(ORIGIN + '/api/v1/friendships/destroy/' + encodeURIComponent(id) + '/', {
+        method: 'POST',
+        body: 'user_id=' + encodeURIComponent(id),
+        headers: { 'x-ig-app-id': APP_ID, 'x-csrftoken': U.readCookie('csrftoken') || '' },
+        retries: 0
+      });
+      var fs = json && json.friendship_status;
+      if (json && json.status === 'ok' && (!fs || fs.following === false)) return { ok: true };
+      return { ok: false, error: (json && json.message) || '인스타그램이 언팔 요청을 거절했습니다.' };
+    },
+
     domCollect: async function (kind, ctx) {
       var D = root.SURDOM;
       var container = await D.waitFor(function () {

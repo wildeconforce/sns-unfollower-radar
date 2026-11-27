@@ -68,6 +68,41 @@
       return true;
     },
 
+    /**
+     * 한 명 언팔. X 는 언팔 API 가 자주 바뀌어, 그 사람 프로필의 "팔로잉" 버튼을 눌러 확인까지 누릅니다.
+     * 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
+     */
+    unfollow: async function (acc, me) {
+      var D = root.SURDOM;
+      var U = root.SURUtil;
+      var mine = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+      var myHandle = mine ? String(mine.getAttribute('href') || '').replace(/^\//, '') : '';
+      if (myHandle && me && myHandle.toLowerCase() !== String(me).toLowerCase()) {
+        return { ok: false, error: '로그인된 계정(@' + myHandle + ')이 @' + me + ' 가 아닙니다.' };
+      }
+      if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
+        return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
+      }
+      // 프로필 헤더의 버튼만 봅니다. 아래 "추천" 목록의 팔로우 버튼과 섞이지 않도록.
+      var header = function () {
+        var col = document.querySelector('[data-testid="primaryColumn"]') || document;
+        return col.querySelector('[data-testid="placementTracking"]') || col;
+      };
+      var btn = await D.waitFor(function () { return header().querySelector('[data-testid$="-unfollow"]'); }, 10000, 250);
+      if (!btn) {
+        if (header().querySelector('[data-testid$="-follow"]')) return { ok: true, already: true };
+        return { ok: false, error: '@' + acc.u + ' 프로필에서 팔로잉 버튼을 찾지 못했습니다.' };
+      }
+      var box = btn.closest('[data-testid="placementTracking"]') || btn.parentElement || header();
+      btn.click();
+      var confirm = await D.waitFor(function () { return document.querySelector('[data-testid="confirmationSheetConfirm"]'); }, 5000, 200);
+      if (!confirm) return { ok: false, error: '언팔 확인 창이 뜨지 않았습니다.' };
+      confirm.click();
+      var done = await D.waitFor(function () { return box.querySelector('[data-testid$="-follow"]') || header().querySelector('[data-testid$="-follow"]'); }, 6000, 250);
+      await U.sleep(300);
+      return done ? { ok: true } : { ok: false, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
+    },
+
     domCollect: async function (kind, ctx) {
       var D = root.SURDOM;
       var accounts = [];

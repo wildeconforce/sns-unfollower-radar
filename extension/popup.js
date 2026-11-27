@@ -93,7 +93,7 @@
     state.tabId = tab.id;
     const platform = U.detectPlatformFromUrl(tab.url);
     if (!platform) {
-      setPlatform(null, '지원하지 않는 페이지입니다 (Threads · Instagram · X · Facebook)');
+      setPlatform(null, '지원하지 않는 페이지입니다 (Threads · Instagram · X)');
       return;
     }
     setPlatform(platform, '로그인된 탭에서 스캔합니다');
@@ -357,6 +357,8 @@
       row.appendChild(av);
       row.appendChild(main);
 
+      if (canUnfollow(acc)) row.appendChild(unfollowButton(acc));
+
       if (state.activeTab === 'lostFollowers') {
         const tag = document.createElement('span');
         tag.className = 'tag';
@@ -372,6 +374,54 @@
       more.textContent = (list.length - MAX_ROWS) + '명이 더 있습니다. ‘웹 리포트에서 크게 보기’로 전체를 확인하세요.';
       el.list.appendChild(more);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 한 명 언팔 — 두 번 눌러야 실행(실수 방지). 간격·하루 상한은 백그라운드가 지킵니다.
+  // ---------------------------------------------------------------------------
+  const UNFOLLOW_PLATFORMS = { instagram: 1, threads: 1, x: 1 };
+
+  function canUnfollow(acc) {
+    const r = state.result;
+    if (!r || !UNFOLLOW_PLATFORMS[r.platform] || r.platform !== state.platform) return false;
+    if (state.activeTab !== 'notFollowingBack' && state.activeTab !== 'lostFollowers') return false;
+    return (r.following || []).some((f) => String(f.u || f).toLowerCase() === acc.u.toLowerCase());
+  }
+
+  function unfollowButton(acc) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'unf-btn';
+    btn.textContent = '언팔';
+    btn.title = '@' + acc.u + ' 언팔로우';
+    let armed = null;
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      if (!armed) {
+        btn.textContent = '정말?';
+        btn.classList.add('armed');
+        armed = setTimeout(() => { armed = null; btn.textContent = '언팔'; btn.classList.remove('armed'); }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = null;
+      btn.disabled = true;
+      btn.classList.remove('armed');
+      btn.textContent = '…';
+      const res = await send({ type: 'unfollow', platform: state.result.platform, tabId: state.tabId, account: { u: acc.u, id: acc.id || '' } });
+      if (res && res.ok) {
+        btn.textContent = '언팔함';
+        btn.classList.add('done');
+        showNotice('@' + acc.u + ' 언팔했습니다. 오늘 ' + res.left + '명 더 할 수 있어요(다음은 ' + res.gapSec + '초 뒤).', '');
+        const d = await storageGet(['result:' + state.result.platform]);
+        if (d['result:' + state.result.platform]) state.result = d['result:' + state.result.platform];
+        return;
+      }
+      btn.disabled = false;
+      btn.textContent = '언팔';
+      showNotice((res && res.error) || '언팔하지 못했습니다.', 'error');
+    });
+    return btn;
   }
 
   // ---------------------------------------------------------------------------

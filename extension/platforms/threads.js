@@ -172,6 +172,29 @@
       return { accounts: accounts, complete: complete, pageCount: pages };
     },
 
+    /** 한 명 언팔 (팝업에서 그 계정을 직접 눌렀을 때만). 계정 번호는 API 수집 때 받아 둔 값을 씁니다. */
+    unfollow: async function (acc, me) {
+      var U = root.SURUtil;
+      var uid = U.readCookie('ds_user_id');
+      if (!uid) return { ok: false, error: 'Threads 로그인 세션을 찾지 못했습니다.' };
+      var csrf = U.readCookie('csrftoken') || '';
+      var headers = { 'x-ig-app-id': '238260118697367', 'x-csrftoken': csrf, 'x-fb-lsd': U.readCookie('lsd') || '', 'x-asbd-id': '129477' };
+      var who = await U.loggedInHandle('https://www.threads.com', uid, headers);
+      if (who && me && who.toLowerCase() !== String(me).toLowerCase()) {
+        return { ok: false, error: '로그인된 계정(@' + who + ')이 @' + me + ' 가 아닙니다.' };
+      }
+      if (!acc.id) return { ok: false, error: '@' + acc.u + ' 의 계정 번호가 없습니다. 다시 스캔한 뒤 시도해 주세요.' };
+      var json = await U.fetchJson('https://www.threads.com/api/v1/friendships/destroy/' + encodeURIComponent(acc.id) + '/', {
+        method: 'POST',
+        body: 'user_id=' + encodeURIComponent(acc.id),
+        headers: headers,
+        retries: 0
+      });
+      var fs = json && json.friendship_status;
+      if (json && json.status === 'ok' && (!fs || fs.following === false)) return { ok: true };
+      return { ok: false, error: (json && json.message) || 'Threads 가 언팔 요청을 거절했습니다.' };
+    },
+
     domCollect: async function (kind, ctx) {
       var D = root.SURDOM;
       var container = await D.waitFor(function () {

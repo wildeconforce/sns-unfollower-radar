@@ -23,6 +23,27 @@ const X_FOLLOWING = X_FOLLOWERS.slice(0, 20).concat(mk('g', 10));   // 맞팔 20
 // profile: null 이면 목록 길이대로 프로필 숫자를 보여 주고, 'none' 이면 숫자를 숨깁니다(읽기 실패 상황).
 const mock = { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 0, stallMs: 0, profile: null };
 
+// 남의 프로필: 헤더의 "팔로잉" 버튼 → 확인 창 → "팔로우" 버튼으로 바뀜. 아래 추천 칸에도 팔로우 버튼이 있음.
+function xOtherProfile(handle) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+  <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
+  <div data-testid="primaryColumn">
+    <div data-testid="placementTracking"><button data-testid="777-unfollow" id="hb">팔로잉</button></div>
+    <div data-testid="UserCell"><button data-testid="888-follow">팔로우</button></div>
+  </div>
+  <script>
+    window.__unfollowed = 0;
+    document.getElementById('hb').onclick = function () {
+      var c = document.createElement('button'); c.setAttribute('data-testid', 'confirmationSheetConfirm'); c.textContent = '언팔로우';
+      c.onclick = function () {
+        window.__unfollowed++;
+        var b = document.getElementById('hb'); b.setAttribute('data-testid', '777-follow'); b.textContent = '팔로우'; c.remove();
+      };
+      document.body.appendChild(c);
+    };
+  </script></body></html>`;
+}
+
 function xProfile() {
   if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
   const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
@@ -101,6 +122,7 @@ function threadsPage() {
     if (p === '/testme/followers') return route.fulfill({ contentType: HTML, body: xPage(mock.followers, mock.stallAt, mock.stallMs) });
     if (p === '/testme/following') return route.fulfill({ contentType: HTML, body: xPage(mock.following, 0, 0) });
     if (p === '/testme') return route.fulfill({ contentType: HTML, body: xProfile() });
+    if (/^\/g\d{3}$/.test(p)) return route.fulfill({ contentType: HTML, body: xOtherProfile(p.slice(1)) });
     return route.fulfill({ contentType: HTML, body: '<html><body>x</body></html>' });
   });
   await ctx.route('https://www.threads.com/**', (route) => {
@@ -178,6 +200,25 @@ function threadsPage() {
   Object.assign(mock, { stallAt: 0, stallMs: 0 });
   r = await scan(x, 'x', 'testme', 'X-9 끝까지 수집');
   ok('완료로 복귀', r.result.partial === false && r.result.counts.followers === 40, { partial: r.result.partial, counts: r.result.counts });
+
+  // ------------------------------------------------------------------ 한 명 언팔 (X: 프로필 버튼)
+  const unfollow = (u) => ctl.evaluate(async ({ u }) => {
+    const tabs = await chrome.tabs.query({});
+    const tab = tabs.find((t) => (t.url || '').indexOf('x.com') !== -1);
+    const res = await new Promise((r) => chrome.runtime.sendMessage({ type: 'unfollow', platform: 'x', tabId: tab.id, account: { u } }, r));
+    const d = await chrome.storage.local.get(['result:x']);
+    return { res, notBack: d['result:x'].counts.notFollowingBack, inFollowing: d['result:x'].following.some((a) => a.u === u) };
+  }, { u });
+  const notBefore = r.result.counts.notFollowingBack;
+  let u1 = await unfollow('g000');
+  console.log('\n[언팔] ' + JSON.stringify(u1.res));
+  ok('언팔 성공 (헤더 버튼 → 확인)', u1.res.ok === true && (await x.evaluate(() => window.__unfollowed)) === 1, u1.res);
+  ok('결과에서 바로 빠짐 (비맞팔 -1, 팔로잉 목록에서 제거)', u1.notBack === notBefore - 1 && !u1.inFollowing, u1);
+  ok('남은 횟수 안내 (하루 30명)', u1.res.left === 29, u1.res.left);
+  const u2 = await unfollow('g001');
+  ok('20초 안에 또 누르면 막힘', u2.res.ok === false && u2.res.waitSec > 0, u2.res);
+  const u3 = await unfollow('f039');
+  ok('팔로잉에 없는 계정은 거절', u3.res.ok === false && /팔로잉 목록에 없습니다/.test(u3.res.error || ''), u3.res);
   await x.close();
 
   // ------------------------------------------------------------------ Threads (API 500 → 화면 수집)

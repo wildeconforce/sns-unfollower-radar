@@ -471,6 +471,97 @@ async function finalize(isError) {
 }
 
 // ---------------------------------------------------------------------------
+// 한 명 언팔 — 사용자가 팝업에서 직접 누른 계정만. 계정 보호를 위해 간격·하루 상한을 둡니다.
+// ---------------------------------------------------------------------------
+const UNFOLLOW_GAP_MS = 20000;   // 다음 언팔까지 최소 20초
+const UNFOLLOW_DAILY_MAX = 30;   // 플랫폼별 하루 30명
+const UNF_PREFIX = 'unf:';
+let unfollowBusy = false;
+
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+async function navigateTab(tabId, url) {
+  const tab = await getTab(tabId);
+  if (tab && normalizeUrl(tab.url) === normalizeUrl(url)) return;
+  await new Promise((resolve) => chrome.tabs.update(tabId, { url: url, active: true }, resolve));
+  const ok = await waitForTabComplete(tabId, 30000);
+  if (!ok) throw new Error('페이지 로딩이 지연되고 있습니다.');
+  await new Promise((r) => setTimeout(r, 1200));
+}
+
+async function unfollowOne(msg) {
+  if (session && session.status === 'running') return { ok: false, error: '스캔이 끝난 뒤에 언팔할 수 있습니다.' };
+  if (unfollowBusy) return { ok: false, error: '앞의 언팔을 처리하는 중입니다.' };
+  const platform = msg.platform;
+  const acc = msg.account || {};
+  if (!acc.u || ['instagram', 'threads', 'x'].indexOf(platform) === -1) return { ok: false, error: '언팔할 수 없는 계정입니다.' };
+
+  const key = UNF_PREFIX + platform;
+  const stored = (await new Promise((resolve) => chrome.storage.local.get([key, RESULT_PREFIX + platform], resolve))) || {};
+  const day = todayKey();
+  const rec = stored[key] && stored[key].day === day ? stored[key] : { day: day, count: 0, last: (stored[key] && stored[key].last) || 0 };
+  const result = stored[RESULT_PREFIX + platform];
+  if (!result) return { ok: false, error: '스캔 결과가 없습니다. 먼저 스캔해 주세요.' };
+  const following = CMP.toAccountList(result.following);
+  const target = following.find((a) => a.u.toLowerCase() === String(acc.u).toLowerCase());
+  if (!target) return { ok: false, error: '@' + acc.u + ' 은(는) 팔로잉 목록에 없습니다.' };
+
+  const wait = rec.last + UNFOLLOW_GAP_MS - Date.now();
+  if (wait > 0) return { ok: false, waitSec: Math.ceil(wait / 1000), error: '계정 보호를 위해 ' + Math.ceil(wait / 1000) + '초 뒤에 다시 눌러 주세요.' };
+  if (rec.count >= UNFOLLOW_DAILY_MAX) return { ok: false, error: '오늘은 ' + UNFOLLOW_DAILY_MAX + '명까지만 언팔할 수 있습니다(계정 보호). 내일 다시 해 주세요.' };
+
+  const tab = msg.tabId ? await getTab(msg.tabId) : null;
+  if (!tab || U.detectPlatformFromUrl(tab.url || '') !== platform) {
+    return { ok: false, error: (U.PLATFORMS[platform] || {}).label + ' 탭에서 팝업을 열고 눌러 주세요.' };
+  }
+
+  unfollowBusy = true;
+  try {
+    if (platform === 'x') await navigateTab(tab.id, U.profileUrl('x', target.u));
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      files: ['lib/util.js', 'platforms/' + platform + '.js', 'content/dom.js']
+    });
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: async (p, a, me) => {
+        const P = (window.__SUR_PLATFORMS__ || {})[p];
+        if (!P || typeof P.unfollow !== 'function') return { ok: false, error: '이 플랫폼은 언팔을 지원하지 않습니다.' };
+        try { return await P.unfollow(a, me); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
+      },
+      args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me]
+    });
+    const res = (out && out[0] && out[0].result) || { ok: false, error: '응답이 없습니다.' };
+    // 실패해도 요청은 나갔을 수 있으므로 간격은 지킵니다.
+    rec.last = Date.now();
+    if (res.ok) {
+      rec.count += 1;
+      // 결과에서도 빼서 목록이 바로 맞게 보이도록 합니다. (스냅샷은 다음 스캔에서 갱신)
+      result.following = following.filter((a) => a.u !== target.u);
+      const cmp = CMP.compare({ followers: result.followers, following: result.following });
+      result.counts = cmp.counts;
+      result.notFollowingBack = cmp.notFollowingBack;
+      result.fans = cmp.fans;
+      result.mutual = cmp.mutual;
+      await setLocal({ [RESULT_PREFIX + platform]: result });
+    }
+    await setLocal({ [key]: rec });
+    return Object.assign({}, res, { left: UNFOLLOW_DAILY_MAX - rec.count, gapSec: UNFOLLOW_GAP_MS / 1000 });
+  } catch (e) {
+    rec.last = Date.now();
+    await setLocal({ [key]: rec });
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  } finally {
+    unfollowBusy = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 메시지 라우팅
 // ---------------------------------------------------------------------------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -503,6 +594,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.get([RESULT_PREFIX + msg.platform], (d) => {
       sendResponse({ result: d[RESULT_PREFIX + msg.platform] || null });
     });
+    return true;
+  }
+
+  if (msg.type === 'unfollow') {
+    unfollowOne(msg).then(sendResponse);
     return true;
   }
 
