@@ -40,6 +40,16 @@ const COUPANG_CONFIG = {
   disclosureText: '이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.'
 };
 
+/* --------------------------------------------------------------------------
+   1,000원 응원 버튼 (딱 1,000원 고정)
+   - url: 토스 송금 링크(https://toss.me/아이디). 비어 있으면 버튼을 숨깁니다.
+   - toss.me 링크면 주소 끝에 /1000 을 붙여 금액을 1,000원으로 채워 엽니다.
+   -------------------------------------------------------------------------- */
+const SUPPORT_CONFIG = {
+  url: '',          // ← 예: 'https://toss.me/아이디'
+  amount: 1000
+};
+
 (function () {
   'use strict';
 
@@ -699,10 +709,31 @@ const COUPANG_CONFIG = {
     }
   }
 
+  /* ---------------------------------------------------------------- support */
+  /** 응원 링크: https 만 허용하고, toss.me 는 금액(1,000원)을 붙입니다. 설정이 없으면 숨김. */
+  function supportUrl() {
+    const base = safeHttpsUrl(SUPPORT_CONFIG.url);
+    if (!base) return '';
+    if (/^https:\/\/toss\.me\/[^\/?#]+\/?$/i.test(base)) return base.replace(/\/$/, '') + '/' + SUPPORT_CONFIG.amount;
+    return base;
+  }
+
+  function renderSupport() {
+    const box = $('supportBox');
+    if (!box) return;
+    const url = supportUrl();
+    box.hidden = !url;
+    if (!url) return;
+    const a = $('supportLink');
+    a.href = url;
+    a.textContent = '☕ ' + SUPPORT_CONFIG.amount.toLocaleString('ko-KR') + '원으로 응원하기';
+  }
+
   /* ---------------------------------------------------------------- boot */
   function boot() {
     initAds();
     renderCoupang();
+    renderSupport();
     $('year').textContent = String(new Date().getFullYear());
 
     // 확장프로그램이 넘긴 결과 (#report=...)
