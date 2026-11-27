@@ -171,21 +171,46 @@
       if (!uid) return { ok: false, error: '인스타그램 로그인 세션을 찾지 못했습니다.' };
       var mine = await profileInfo(me);
       if (mine.id && mine.id !== String(uid)) return { ok: false, error: loginMismatch(me) };
-      var id = acc.id;
-      if (!id) {
-        var info = await profileInfo(acc.u);
-        id = info.id;
+      // 언팔 요청 주소(api/v1 destroy, web/friendships)는 웹 세션에서 HTML 을 돌려줘 막혀 있습니다(11-28 실계정 확인).
+      // 그래서 그 사람 프로필의 "팔로잉" → "팔로우 취소" 를 사람처럼 누릅니다. 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
+      var D = root.SURDOM;
+      if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
+        return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
       }
-      if (!id) return { ok: false, error: '@' + acc.u + ' 계정 정보를 찾지 못했습니다.' };
-      var json = await U.fetchJson(ORIGIN + '/api/v1/friendships/destroy/' + encodeURIComponent(id) + '/', {
-        method: 'POST',
-        body: 'user_id=' + encodeURIComponent(id),
-        headers: { 'x-ig-app-id': APP_ID, 'x-csrftoken': U.readCookie('csrftoken') || '' },
-        retries: 0
-      });
-      var fs = json && json.friendship_status;
-      if (json && json.status === 'ok' && (!fs || fs.following === false)) return { ok: true };
-      return { ok: false, error: (json && json.message) || '인스타그램이 언팔 요청을 거절했습니다.' };
+      var FOLLOWING = { '팔로잉': 1, 'following': 1 };
+      var FOLLOW = { '팔로우': 1, 'follow': 1, '맞팔로우하기': 1, 'follow back': 1 };
+      var UNFOLLOW = { '팔로우 취소': 1, 'unfollow': 1 };
+      // 화면에 보이는 글자만 비교합니다. (버튼 속 화살표 아이콘의 숨은 제목이 textContent 에 섞임)
+      var text = function (el) { return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
+      var headerButton = function (labels) {
+        // 프로필 머리 부분. header 태그가 없는 화면도 있어 본문에서 처음 나오는 버튼을 씁니다(추천 목록은 그 아래).
+        var header = document.querySelector('main header') || document.querySelector('header') || document.querySelector('main');
+        if (!header) return null;
+        var nodes = header.querySelectorAll('button, [role="button"]');
+        for (var i = 0; i < nodes.length; i++) if (labels[text(nodes[i])]) return nodes[i];
+        return null;
+      };
+      var dialogButton = function (labels) {
+        var dlgs = document.querySelectorAll('[role="dialog"]');
+        for (var d = dlgs.length - 1; d >= 0; d--) {
+          var nodes = dlgs[d].querySelectorAll('button, [role="button"], div[tabindex]');
+          for (var i = 0; i < nodes.length; i++) if (labels[text(nodes[i])]) return nodes[i];
+        }
+        return null;
+      };
+      var btn = await D.waitFor(function () { return headerButton(FOLLOWING) || headerButton(FOLLOW); }, 10000, 250);
+      if (!btn) return { ok: false, error: '@' + acc.u + ' 프로필에서 팔로잉 버튼을 찾지 못했습니다.' };
+      if (FOLLOW[text(btn)]) return { ok: true, already: true };
+      btn.click();
+      var item = await D.waitFor(function () { return dialogButton(UNFOLLOW); }, 5000, 200);
+      if (!item) return { ok: false, error: '팔로우 취소 메뉴가 뜨지 않았습니다.' };
+      item.click();
+      // 비공개 계정은 한 번 더 확인을 묻습니다.
+      await U.sleep(800);
+      var again = dialogButton(UNFOLLOW);
+      if (again) again.click();
+      var done = await D.waitFor(function () { return headerButton(FOLLOW); }, 6000, 250);
+      return done ? { ok: true } : { ok: false, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
     },
 
     domCollect: async function (kind, ctx) {

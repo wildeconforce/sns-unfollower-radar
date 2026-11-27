@@ -520,7 +520,8 @@ async function unfollowOne(msg) {
 
   unfollowBusy = true;
   try {
-    if (platform === 'x') await navigateTab(tab.id, U.profileUrl('x', target.u));
+    // X·인스타는 그 사람 프로필의 버튼을 누르는 방식이라 먼저 프로필로 이동합니다.
+    if (platform === 'x' || platform === 'instagram') await navigateTab(tab.id, U.profileUrl(platform, target.u));
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       world: 'MAIN',
