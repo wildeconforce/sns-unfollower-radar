@@ -102,7 +102,16 @@
       if (!confirm) return { ok: false, error: '언팔 확인 창이 뜨지 않았습니다.' };
       confirm.click();
       // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
-      var done = await D.waitFor(function () { return box.querySelector('[data-testid$="-follow"]') || header().querySelector('[data-testid$="-follow"]'); }, 6000, 250);
+      // 반영 신호: 헤더에 "팔로우" 버튼이 생기거나, 확인 창이 닫힌 뒤 "팔로잉" 버튼이 사라짐. X 화면 갱신이 늦을 때가 있어 10초 기다립니다.
+      var done = await D.waitFor(function () {
+        if (box.querySelector('[data-testid$="-follow"]') || header().querySelector('[data-testid$="-follow"]')) return true;
+        return !document.querySelector('[data-testid="confirmationSheetConfirm"]') && !header().querySelector('[data-testid$="-unfollow"]');
+      }, 10000, 250);
+      // 화면이 잠깐 비었다가 다시 그려지는 경우를 걸러냅니다.
+      if (done) {
+        await U.sleep(600);
+        if (header().querySelector('[data-testid$="-unfollow"]') && !header().querySelector('[data-testid$="-follow"]')) done = false;
+      }
       await U.sleep(300);
       return done ? { ok: true } : { ok: false, attempted: true, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
     },
