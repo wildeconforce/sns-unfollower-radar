@@ -8,7 +8,7 @@
 ## 1. 준비물
 
 1. Google 계정 + **AdSense 계정** (승인 전에도 신청 가능)
-2. 웹 리포트를 올릴 **도메인** (예: `wildeconforce.kr`)
+2. 웹 리포트를 올릴 **도메인** (예: `www.wildeconforce.com`)
    - AdSense는 `github.io`, `pages.dev` 같은 공유 하위 도메인도 심사는 가능하지만,
      **소유 도메인**이 승인·수익 면에서 안정적입니다.
 3. 사이트에 들어갈 **콘텐츠**(이 저장소의 `index.html`에 이미 포함: 소개·사용법·FAQ·개인정보)
@@ -104,7 +104,7 @@ AdSense는 “**콘텐츠가 충분하고, 정책 페이지가 있고, 탐색이
 - [x] `404.html` (존재하지 않는 주소 처리)
 - [ ] **도메인에 실제 배포** (localhost 심사 불가)
 - [ ] Search Console/AdSense에 사이트 등록 후 소유 확인
-- [ ] `sitemap.xml`의 `https://wildeconforce.kr/unfollower-report/` 를 **실제 주소로** 변경
+- [ ] `sitemap.xml`의 `https://www.wildeconforce.com/unfollower-report` 를 **실제 주소로** 변경
       (`index.html`의 canonical·og:url도 동일하게)
 
 ### 승인 거절이 잦은 원인과 대응

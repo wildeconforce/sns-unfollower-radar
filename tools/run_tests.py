@@ -379,7 +379,8 @@ def test_app():
     ctx = app_ctx()
     errors = [l for l in out(ctx) if "ERROR" in l.upper()]
     ok("로드 시 JS 오류 없음 (데모 전)", not errors, str(errors[:2]))
-    ok("광고 미리보기 모드", q(ctx, "document.body.classList.contains('ads-preview')") is True)
+    ok("광고 단위 3개 연결", q(ctx, "Array.prototype.map.call(document.querySelectorAll('.ad-slot'), function (s) { var i = s.querySelector('ins'); return i ? i.getAttribute('data-ad-slot') : ''; }).join(',')") == "8149065590,1755368436,2932718733")
+    ok("응원 버튼: 링크 설정 시 표시", q(ctx, "document.getElementById('supportBox').hidden") is False)
     ok("결과 영역 초기 숨김", q(ctx, "document.getElementById('results').hidden") is True)
 
     q(ctx, "document.getElementById('demoBtn').click()")
@@ -666,7 +667,7 @@ def popup_ctx(tab_url='https://www.threads.com/@jack.ai.lab', scripting_result=N
     ctx.eval("var __DOM_TREE__ = %s;" % json.dumps(html_tree("extension/popup.html"), ensure_ascii=False))
     ctx.eval("var __HASH__ = '';")
     store = {
-        "settings": {"reportUrl": "https://wildeconforce.kr/unfollower-report/", "delayMin": 800, "delayMax": 1500},
+        "settings": {"reportUrl": "https://www.wildeconforce.com/unfollower-report", "delayMin": 800, "delayMax": 1500},
         "result:threads": POPUP_RESULT,
         "me:threads": "jack.ai.lab",
     }
@@ -723,7 +724,7 @@ def test_popup():
     created = json.loads(q(ctx, "JSON.stringify(__chromeLog.created)"))
     ok("리포트 탭 생성", len(created) == 1, str(created))
     url = created[0]["url"] if created else ""
-    ok("리포트 도메인", url.startswith("https://wildeconforce.kr/unfollower-report/#report="), url[:80])
+    ok("리포트 도메인", url.startswith("https://www.wildeconforce.com/unfollower-report#report="), url[:80])
     ok("리포트 URL 길이 < 30KB", len(url) < 30000, str(len(url)))
 
     # CSV
@@ -738,7 +739,7 @@ def test_popup():
     big = dict(POPUP_RESULT)
     big['notFollowingBack'] = [{"u": "bulk%05d" % i, "n": ""} for i in range(1200)]
     big['counts'] = dict(POPUP_RESULT['counts'], notFollowingBack=1200)
-    ctx2 = popup_ctx(storage={"settings": {"reportUrl": "https://wildeconforce.kr/unfollower-report/"},
+    ctx2 = popup_ctx(storage={"settings": {"reportUrl": "https://www.wildeconforce.com/unfollower-report"},
                               "result:threads": big, "me:threads": "jack.ai.lab"})
     rows2 = q(ctx2, "document.getElementById('list').children.length")
     ok("팝업 목록 300개까지만 렌더(안내 1개 포함)", rows2 == 301, str(rows2))
@@ -751,7 +752,7 @@ def test_popup():
     drain(ctx3)
     created3 = json.loads(q(ctx3, "JSON.stringify(__chromeLog.created)"))
     ok("빈 리포트 설정 → 기본 주소",
-       bool(created3) and created3[0]["url"].startswith("https://wildeconforce.kr/unfollower-report/#report="),
+       bool(created3) and created3[0]["url"].startswith("https://www.wildeconforce.com/unfollower-report#report="),
        str(created3[:1])[:100])
 
     # 통합: 팝업이 만든 링크 → 웹 리포트가 같은 수치로 렌더

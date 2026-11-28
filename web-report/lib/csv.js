@@ -12,7 +12,7 @@
   function escapeCell(value) {
     if (value === null || value === undefined) return '';
     var s = String(value);
-    if (/^[=+\-\t\r]/.test(s)) s = "'" + s;
+    if (/^[=+\-\t\r]/.test(s) || (/^@/.test(s) && !/^@[A-Za-z0-9._]+$/.test(s))) s = "'" + s;
     if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   }

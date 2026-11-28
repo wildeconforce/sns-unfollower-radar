@@ -91,6 +91,8 @@ code { background: var(--bg-soft-2); padding: .12em .4em; border-radius: 6px; fo
   text-align: center;
   padding: 12px;
 }
+.ad-slot[hidden], .ad-top[hidden], .ad-infeed[hidden] { display: none; }
+.ad-slot ins.adsbygoogle { width: 100%; }
 .ads-preview .ad-slot .ad-ph { display: flex; }
 .ads-preview .ad-slot ins { display: none; }
 .ad-top { margin-top: 18px; }
@@ -317,6 +319,12 @@ details p { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 
 /* ---------------------------------------------------------------- side */
 .card.tip h3 { font-size: 14px; margin-bottom: 8px; }
+.card.support p { margin: 0 0 12px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.card.support .btn { width: 100%; justify-content: center; }
+.card.support .support-qr { display: block; margin: 0 auto 8px; border-radius: 8px; image-rendering: pixelated; }
+.card.support .support-qr[hidden] { display: none; }
+.card.support .support-hint { font-size: 12px; text-align: center; margin-bottom: 10px; }
+.card.support[hidden] { display: none; }
 .card.tip ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .card.tip li { margin-bottom: 5px; }
 

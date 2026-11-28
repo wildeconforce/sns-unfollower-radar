@@ -2,21 +2,18 @@
   "manifest_version": 3,
   "name": "뒷삭 레이더 — SNS 비맞팔·뒷삭 찾기",
   "short_name": "뒷삭 레이더",
-  "version": "1.0.1",
-  "description": "Threads·Instagram·X·Facebook에서 비맞팔, 새로 뒷삭한 계정, 상대만 팔로우한 계정을 내 브라우저 안에서만 찾아냅니다.",
+  "version": "1.1.0",
+  "description": "Threads·Instagram·X에서 비맞팔, 새로 뒷삭한 계정, 상대만 팔로우한 계정을 내 브라우저 안에서만 찾아냅니다.",
   "permissions": [
     "storage",
-    "scripting",
-    "tabs"
+    "scripting"
   ],
   "host_permissions": [
     "https://www.threads.com/*",
     "https://www.threads.net/*",
     "https://www.instagram.com/*",
     "https://x.com/*",
-    "https://twitter.com/*",
-    "https://www.facebook.com/*",
-    "https://m.facebook.com/*"
+    "https://twitter.com/*"
   ],
   "background": {
     "service_worker": "background.js"

@@ -54,6 +54,17 @@
     }
   })();
 
+  // 페이지가 겹쳐 같은 계정이 두 번 올 수 있어, 비교는 중복을 뺀 수로 합니다.
+  function uniqueCount(list) {
+    var seen = Object.create(null);
+    var n = 0;
+    for (var i = 0; i < (list || []).length; i++) {
+      var u = String((list[i] && list[i].u) || '').toLowerCase();
+      if (u && !seen[u]) { seen[u] = true; n++; }
+    }
+    return n;
+  }
+
   async function runCollect() {
     var platformId = CFG.platform;
     var platform = (root.__SUR_PLATFORMS__ || {})[platformId];
@@ -74,11 +85,17 @@
       fetchJson: U.fetchJson,
       readCookie: U.readCookie,
       delay: function () { return U.safeDelay(CFG.delayMin || 800, CFG.delayMax || 1500); },
+      expected: CFG.expected || null,
+      meetsExpected: function (n) { return U.meetsExpected(n, CFG.expected || null); },
+      onHidden: function () {
+        post('phase', { kind: kind, phase: 'dom', message: '탭이 화면에 보이지 않아 목록 로딩이 멈췄습니다. 이 탭을 앞에 띄워 두세요.' });
+      },
       log: function (msg) { post('note', { message: msg }); }
     };
 
     var kind = CFG.kind || 'followers';
     var notes = [];
+    var expected = CFG.expected || null;   // 프로필에 표시된 수 { n, exact } (모르면 null)
 
     try {
       if (!platform.listUrl && !platform.domCollect) throw new Error('이 플랫폼은 수집을 지원하지 않습니다.');
@@ -89,7 +106,12 @@
         try {
           post('phase', { kind: kind, phase: 'api', message: 'API로 목록을 불러오는 중…' });
           apiResult = await platform.apiCollect(kind, ctx);
-          if (apiResult && apiResult.accounts && apiResult.accounts.length > 0) {
+          if (apiResult && apiResult.accounts && apiResult.accounts.length > 0 &&
+              !U.meetsExpected(uniqueCount(apiResult.accounts), expected)) {
+            // API 가 프로필 숫자보다 한참 적게 줬습니다. 화면 수집으로 한 번 더 시도합니다.
+            notes.push('API가 ' + uniqueCount(apiResult.accounts) + '명만 돌려줬습니다(프로필 ' + expected.n + '명). 화면(DOM) 수집으로 다시 시도합니다.');
+            post('note', { message: notes[notes.length - 1] });
+          } else if (apiResult && apiResult.accounts && apiResult.accounts.length > 0) {
             post('done', {
               kind: kind,
               method: 'api',
@@ -98,13 +120,15 @@
               notes: notes
             });
             return;
+          } else {
+            notes.push('API 응답이 비어 있어 화면(DOM) 수집으로 전환합니다.');
           }
-          notes.push('API 응답이 비어 있어 화면(DOM) 수집으로 전환합니다.');
         } catch (e) {
           if (e && e.message === 'STOPPED') {
             post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
             return;
           }
+          if (e && e.fatal) throw e;
           notes.push('API 사용 불가 → DOM 수집으로 전환 (' + (e && e.message ? e.message : e) + ')');
           post('note', { message: notes[notes.length - 1] });
         }
@@ -117,17 +141,36 @@
       if (typeof platform.prepare === 'function') {
         var ready = false;
         try { ready = await platform.prepare(kind, ctx); } catch (e) { notes.push('목록 열기 실패: ' + e.message); }
+        if (!ready && apiResult && apiResult.accounts && apiResult.accounts.length) {
+          post('done', { kind: kind, method: 'api', accounts: apiResult.accounts, complete: false, notes: notes });
+          return;
+        }
         if (!ready) {
           throw new Error('팔로워/팔로잉 목록을 열지 못했습니다. 프로필 페이지에서 다시 시도해 주세요.');
         }
       }
 
-      var domResult = await platform.domCollect(kind, ctx);
+      var domResult;
+      try {
+        domResult = await platform.domCollect(kind, ctx);
+      } catch (e) {
+        if (e && e.message === 'STOPPED') throw e;
+        if (!apiResult || !apiResult.accounts || !apiResult.accounts.length) throw e;
+        notes.push('화면 수집 실패: ' + (e && e.message ? e.message : e));
+        domResult = { accounts: [], complete: false };
+      }
+      if (domResult.hidden) notes.push('탭이 오래 가려져 있어 목록을 끝까지 불러오지 못했습니다. 탭을 앞에 띄운 채로 다시 스캔해 주세요.');
+      var domAccounts = domResult.accounts || [];
+      // API 가 짧게 끝난 뒤 화면 수집도 더 적으면, 더 많이 모은 쪽을 미완료로 넘깁니다.
+      if (apiResult && apiResult.accounts && uniqueCount(apiResult.accounts) > uniqueCount(domAccounts)) {
+        post('done', { kind: kind, method: 'api', accounts: apiResult.accounts, complete: false, notes: notes });
+        return;
+      }
       post('done', {
         kind: kind,
         method: 'dom',
-        accounts: domResult.accounts || [],
-        complete: !!domResult.complete,
+        accounts: domAccounts,
+        complete: !!domResult.complete && !domResult.hidden,
         notes: notes
       });
     } catch (e) {

@@ -279,6 +279,21 @@ body { width: 380px; }
   font-weight: 600;
   flex: 0 0 auto;
 }
+.unf-btn {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: #fff;
+  color: var(--muted, #64748b);
+  cursor: pointer;
+}
+.unf-btn:hover { border-color: #be123c; color: #be123c; }
+.unf-btn.armed { background: #be123c; border-color: #be123c; color: #fff; }
+.unf-btn.done, .unf-btn:disabled { cursor: default; opacity: .6; }
+.unf-btn.done:hover { border-color: var(--line, #e2e8f0); color: var(--muted, #64748b); }
 .empty { text-align: center; color: var(--muted); font-size: 12px; padding: 24px 0; }
 .list-more { margin: 8px 0 4px; text-align: center; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 

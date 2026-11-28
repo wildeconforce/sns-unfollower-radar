@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const DEFAULTS = {
-    reportUrl: 'https://wildeconforce.kr/unfollower-report/',
+    reportUrl: 'https://www.wildeconforce.com/unfollower-report',
     delayMin: 800,
     delayMax: 1500
   };
@@ -12,6 +12,7 @@
   function load() {
     chrome.storage.local.get(['settings'], (data) => {
       const s = Object.assign({}, DEFAULTS, (data && data.settings) || {});
+      if (/^https?:\/\/(www\.)?wildeconforce\.kr\//i.test(String(s.reportUrl || ''))) s.reportUrl = DEFAULTS.reportUrl;
       $('reportUrl').value = s.reportUrl || '';
       $('delayMin').value = s.delayMin;
       $('delayMax').value = s.delayMax;
@@ -31,7 +32,7 @@
 
   function clearSnapshots() {
     chrome.storage.local.get(null, (all) => {
-      const keys = Object.keys(all || {}).filter((k) => k.indexOf('snap:') === 0 || k.indexOf('result:') === 0 || k === 'scanState');
+      const keys = Object.keys(all || {}).filter((k) => k.indexOf('snap:') === 0 || k.indexOf('pend:') === 0 || k.indexOf('result:') === 0 || k.indexOf('me:') === 0 || k.indexOf('unf:') === 0 || k === 'scanState');
       chrome.storage.local.remove(keys, () => {
         $('clearMsg').textContent = keys.length + '개 항목을 삭제했습니다.';
         setTimeout(() => { $('clearMsg').textContent = ''; }, 3000);

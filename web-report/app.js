@@ -11,11 +11,11 @@
      자세한 절차는 ADSENSE_SETUP.md 참고.
    -------------------------------------------------------------------------- */
 const ADS_CONFIG = {
-  client: 'ca-pub-XXXXXXXXXXXXXXXX',      // ← YOUR_ADSENSE_CLIENT_ID
+  client: 'ca-pub-1141066737443335',      // wildeconforce.com 게시자 ID (자동 광고는 index.html 에서 로드)
   slots: {
-    top: 'YOUR_SLOT_ID_TOP',              // ← 상단 반응형 배너
-    infeed: 'YOUR_SLOT_ID_INFEED',        // ← 결과 중간 인피드
-    side: 'YOUR_SLOT_ID_SIDE'             // ← 우측(PC) / 하단(모바일)
+    top: '8149065590',                    // 상단 반응형 배너
+    infeed: '1755368436',                 // 결과 중간 인피드 (레이아웃 키는 index.html)
+    side: '2932718733'                    // 우측(PC) / 하단(모바일) 반응형
   }
 };
 
@@ -38,6 +38,18 @@ const COUPANG_CONFIG = {
   subtitle: '촬영용 삼각대·링라이트·마이크·휴대폰 거치대를 실제로 쓰는 것만 모았습니다.',
   ctaText: '쿠팡에서 보기',
   disclosureText: '이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.'
+};
+
+/* --------------------------------------------------------------------------
+   1,000원 응원 버튼 (딱 1,000원 고정)
+   - url: 카카오페이 QR 송금 링크(금액 1,000원으로 만든 QR). 비어 있으면 버튼을 숨깁니다.
+     (토스 아이디는 2026-08 종료. toss.me 형식이 오면 끝에 /1000 을 붙입니다)
+   - qrImage: 같은 링크로 만든 QR 그림(프로필 사진·이름 없음). PC 에서는 폰으로 찍어 보냅니다.
+   -------------------------------------------------------------------------- */
+const SUPPORT_CONFIG = {
+  url: 'https://qr.kakaopay.com/2810060111640922510052211f405900',
+  qrImage: '/unfollower-report/support-qr.png',
+  amount: 1000
 };
 
 (function () {
@@ -154,11 +166,19 @@ const COUPANG_CONFIG = {
 
   function initAds() {
     const slots = document.querySelectorAll('.ad-slot');
-    if (!hasAdConfig()) {
-      document.body.classList.add('ads-preview');
+    if (!hasAdConfig() || window.__SUR_NO_THIRD_PARTY__) {
+      // 수동 광고 단위가 없으면 자리를 숨깁니다(자동 광고는 index.html 의 스크립트가 맡음).
+      // 배치 확인은 주소 뒤에 ?ads=preview 를 붙여서 합니다.
+      const preview = /(?:\?|&)ads=preview\b/.test(location.search);
+      if (preview) document.body.classList.add('ads-preview');
       slots.forEach((slot) => {
         const ins = slot.querySelector('ins.adsbygoogle');
         if (ins) ins.remove();
+        if (!preview) {
+          slot.hidden = true;
+          const wrap = slot.parentElement;
+          if (wrap && (wrap.classList.contains('ad-top') || wrap.classList.contains('ad-infeed'))) wrap.hidden = true;
+        }
       });
       return;
     }
@@ -169,16 +189,17 @@ const COUPANG_CONFIG = {
       ins.setAttribute('data-ad-client', ADS_CONFIG.client);
       ins.setAttribute('data-ad-slot', ADS_CONFIG.slots[key]);
     });
+    const loaded = document.querySelector('script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]');
+    const push = () => document.querySelectorAll('ins.adsbygoogle').forEach(() => {
+      try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
+    });
+    if (loaded) { push(); return; }
     const script = document.createElement('script');
     script.async = true;
     script.crossOrigin = 'anonymous';
     script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(ADS_CONFIG.client);
     document.head.appendChild(script);
-    script.addEventListener('load', () => {
-      document.querySelectorAll('ins.adsbygoogle').forEach(() => {
-        try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* noop */ }
-      });
-    });
+    script.addEventListener('load', push);
   }
 
   /* ---------------------------------------------------------------- coupang */
@@ -625,8 +646,18 @@ const COUPANG_CONFIG = {
   /* ---------------------------------------------------------------- hash */
   const HASH_ERROR = '공유 링크의 데이터를 해석하지 못했습니다. 링크가 잘렸는지 확인해 주세요.';
 
+  /** 첫 로드 때는 index.html 이 주소에서 미리 빼 둔 값을, 그 뒤(hashchange)는 현재 주소를 씁니다. */
+  function takeHash() {
+    if (typeof window.__SUR_HASH__ === 'string') {
+      const h = window.__SUR_HASH__;
+      window.__SUR_HASH__ = undefined;
+      return h;
+    }
+    return location.hash || '';
+  }
+
   function readHashReport() {
-    const hash = (location.hash || '').replace(/^#/, '');
+    const hash = takeHash().replace(/^#/, '');
     if (!hash) return null;
     const m = /(?:^|&)report=([^&]*)/.exec(hash);
     if (!m) return null;
@@ -661,7 +692,18 @@ const COUPANG_CONFIG = {
         source: '확장프로그램 스캔',
         useSnapshot: false   // 남의 결과 링크로 내 스냅샷을 덮어쓰지 않음
       });
-      setStatus('확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
+      // 결과 데이터(팔로워 목록)가 주소창·방문 기록에 남거나 같은 페이지의 다른 스크립트에
+      // 읽히지 않도록, 화면에 그린 뒤 주소에서 지웁니다.
+      let cleared = false;
+      try {
+        if (window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', location.pathname + (location.search || ''));
+          cleared = true;
+        }
+      } catch (e) { /* 일부 환경(file:// 등)에서는 실패할 수 있음 */ }
+      setStatus(cleared
+        ? '확장프로그램에서 넘어온 결과입니다. 개인정보 보호를 위해 주소창의 결과 데이터는 지웠습니다. 새로고침하면 사라지니 CSV로 보관해 주세요.'
+        : '확장프로그램에서 넘어온 결과입니다. 이 페이지의 주소에 결과 데이터가 포함되어 있으니 공유에 주의하세요.', 'ok');
       return true;
     } catch (e) {
       setStatus(e && e.message ? e.message : HASH_ERROR, 'error');
@@ -669,16 +711,46 @@ const COUPANG_CONFIG = {
     }
   }
 
+  /* ---------------------------------------------------------------- support */
+  /** 응원 링크: https 만 허용하고, toss.me 는 금액(1,000원)을 붙입니다. 설정이 없으면 숨김. */
+  function supportUrl() {
+    const base = safeHttpsUrl(SUPPORT_CONFIG.url);
+    if (!base) return '';
+    if (/^https:\/\/toss\.me\/[^\/?#]+\/?$/i.test(base)) return base.replace(/\/$/, '') + '/' + SUPPORT_CONFIG.amount;
+    return base;
+  }
+
+  function renderSupport() {
+    const box = $('supportBox');
+    if (!box) return;
+    const url = supportUrl();
+    box.hidden = !url;
+    if (!url) return;
+    const a = $('supportLink');
+    a.href = url;
+    a.textContent = '☕ ' + SUPPORT_CONFIG.amount.toLocaleString('ko-KR') + '원으로 응원하기';
+    const qr = $('supportQr');
+    if (qr && SUPPORT_CONFIG.qrImage) {
+      qr.src = SUPPORT_CONFIG.qrImage;
+      qr.hidden = false;
+    }
+  }
+
   /* ---------------------------------------------------------------- boot */
   function boot() {
     initAds();
     renderCoupang();
+    renderSupport();
     $('year').textContent = String(new Date().getFullYear());
 
     // 확장프로그램이 넘긴 결과 (#report=...)
     const fromHash = applyHashReport();
     // 같은 탭에서 다른 공유 링크로 이동하면(해시만 바뀜) 다시 렌더합니다.
-    window.addEventListener('hashchange', () => { applyHashReport(); });
+    window.addEventListener('hashchange', () => {
+      // 광고·분석이 이미 붙은 뒤에 결과 링크가 들어오면, 그것들 없이 다시 엽니다.
+      if (/report=/.test(location.hash || '') && window.__SUR_NO_THIRD_PARTY__ === false) { location.reload(); return; }
+      applyHashReport();
+    });
     if (fromHash) el.results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     // 파일 선택/드래그

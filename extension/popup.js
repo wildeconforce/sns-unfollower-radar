@@ -3,7 +3,7 @@
   'use strict';
 
   const U = window.SURUtil;
-  const DEFAULT_REPORT_URL = 'https://wildeconforce.kr/unfollower-report/';
+  const DEFAULT_REPORT_URL = 'https://www.wildeconforce.com/unfollower-report';
   const state = {
     tabId: null,
     platform: null,
@@ -47,8 +47,7 @@
   const PLATFORM_LABEL = {
     threads: 'Threads',
     instagram: 'Instagram',
-    x: 'X (Twitter)',
-    facebook: 'Facebook'
+    x: 'X (Twitter)'
   };
 
   function profileLink(platform, handle) {
@@ -56,7 +55,6 @@
       case 'threads': return 'https://www.threads.com/@' + handle;
       case 'instagram': return 'https://www.instagram.com/' + handle + '/';
       case 'x': return 'https://x.com/' + handle;
-      case 'facebook': return 'https://www.facebook.com/' + handle;
       default: return '#';
     }
   }
@@ -93,7 +91,7 @@
     state.tabId = tab.id;
     const platform = U.detectPlatformFromUrl(tab.url);
     if (!platform) {
-      setPlatform(null, '지원하지 않는 페이지입니다 (Threads · Instagram · X · Facebook)');
+      setPlatform(null, '지원하지 않는 페이지입니다 (Threads · Instagram · X)');
       return;
     }
     setPlatform(platform, '로그인된 탭에서 스캔합니다');
@@ -178,9 +176,6 @@
         tryPatterns(info.ogUrl, [/instagram\.com\/([A-Za-z0-9._]+)\/?$/]) ||
         tryPatterns(info.path, [/^\/([A-Za-z0-9._]+)\/?$/]) ||
         tryPatterns(info.title, [/\(@([A-Za-z0-9._]+)\)/]);
-    } else if (platform === 'facebook') {
-      handle = tryPatterns(info.ogUrl, [/facebook\.com\/([A-Za-z0-9._-]{3,50})/]) ||
-        tryPatterns(info.path, [/^\/([A-Za-z0-9._-]{3,50})(?:\/(?:followers|following))?\/?$/]);
     }
     // 내비게이션 프로필 링크 폴백
     if (!handle && info.navCandidates) {
@@ -287,8 +282,16 @@
     const prev = result.prevScannedAt ? ' · 직전 스캔 ' + U.elapsedLabel(result.prevScannedAt) : ' · 첫 스캔';
     el.resultMeta.textContent = '@' + result.me + ' · ' + U.formatDateTime(result.scannedAt) + prev;
     if (result.partial) {
-      showNotice('부분 수집 결과입니다. 일부 계정이 빠졌을 수 있어 스냅샷(뒷삭 비교 기준)은 갱신되지 않았습니다.', '');
-    } else if (el.notice.textContent.indexOf('부분 수집') === 0) {
+      const short = ['followers', 'following'].filter((k) => {
+        const exp = result.expected && result.expected[k];
+        return exp && !U.meetsExpected((result.counts && result.counts[k]) || 0, exp);
+      }).map((k) => (k === 'followers' ? '팔로워' : '팔로잉') + ' ' + U.formatNumber(result.counts[k] || 0) + '/' +
+        U.formatNumber(result.expected[k].n) + '명');
+      showNotice('부분 수집 결과입니다' + (short.length ? '(' + short.join(', ') + ')' : '') +
+        '. 일부 계정이 빠졌을 수 있어 비맞팔 수도 정확하지 않을 수 있고, 뒷삭 비교는 건너뛰었으며 스냅샷(비교 기준)도 갱신되지 않았습니다.', '');
+    } else if (result.suspect) {
+      showNotice('확인 필요: 팔로워가 한 번에 ' + lostCount + '명 줄었습니다. 수집 누락일 수 있으니 다시 스캔해 주세요. 같은 결과가 나오면 확정됩니다.', '');
+    } else if (/^(부분 수집|확인 필요)/.test(el.notice.textContent)) {
       showNotice('');
     }
     renderList();
@@ -349,6 +352,8 @@
       row.appendChild(av);
       row.appendChild(main);
 
+      if (canUnfollow(acc)) row.appendChild(unfollowButton(acc));
+
       if (state.activeTab === 'lostFollowers') {
         const tag = document.createElement('span');
         tag.className = 'tag';
@@ -364,6 +369,54 @@
       more.textContent = (list.length - MAX_ROWS) + '명이 더 있습니다. ‘웹 리포트에서 크게 보기’로 전체를 확인하세요.';
       el.list.appendChild(more);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 한 명 언팔 — 두 번 눌러야 실행(실수 방지). 간격·하루 상한은 백그라운드가 지킵니다.
+  // ---------------------------------------------------------------------------
+  const UNFOLLOW_PLATFORMS = { instagram: 1, threads: 1, x: 1 };
+
+  function canUnfollow(acc) {
+    const r = state.result;
+    if (!r || !UNFOLLOW_PLATFORMS[r.platform] || r.platform !== state.platform) return false;
+    if (state.activeTab !== 'notFollowingBack' && state.activeTab !== 'lostFollowers') return false;
+    return (r.following || []).some((f) => String(f.u || f).toLowerCase() === acc.u.toLowerCase());
+  }
+
+  function unfollowButton(acc) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'unf-btn';
+    btn.textContent = '언팔';
+    btn.title = '@' + acc.u + ' 언팔로우';
+    let armed = null;
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      if (!armed) {
+        btn.textContent = '정말?';
+        btn.classList.add('armed');
+        armed = setTimeout(() => { armed = null; btn.textContent = '언팔'; btn.classList.remove('armed'); }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = null;
+      btn.disabled = true;
+      btn.classList.remove('armed');
+      btn.textContent = '…';
+      const res = await send({ type: 'unfollow', platform: state.result.platform, tabId: state.tabId, account: { u: acc.u, id: acc.id || '' } });
+      if (res && res.ok) {
+        btn.textContent = '언팔함';
+        btn.classList.add('done');
+        showNotice('@' + acc.u + ' 언팔했습니다. 오늘 ' + (PLATFORM_LABEL[state.result.platform] || '') + '에서 ' + res.left + '명 더 할 수 있어요(다음은 ' + res.gapSec + '초 뒤).', '');
+        const d = await storageGet(['result:' + state.result.platform]);
+        if (d['result:' + state.result.platform]) state.result = d['result:' + state.result.platform];
+        return;
+      }
+      btn.disabled = false;
+      btn.textContent = '언팔';
+      showNotice((res && res.error) || '언팔하지 못했습니다.', 'error');
+    });
+    return btn;
   }
 
   // ---------------------------------------------------------------------------
@@ -413,7 +466,7 @@
     const hash = window.LZ.compressToJSON(payload);
     let base = (state.settings.reportUrl || '').trim().replace(/#.*$/, '');
     // 설정이 비었거나 잘못된 주소면 기본 리포트 주소로 대체 (빈 주소로 탭을 열지 않도록)
-    if (!/^https?:\/\//i.test(base)) base = DEFAULT_REPORT_URL;
+    if (!/^https?:\/\//i.test(base) || /^https?:\/\/(www\.)?wildeconforce\.kr\//i.test(base)) base = DEFAULT_REPORT_URL;
     return { url: base + '#report=' + hash, length: hash.length };
   }
 
@@ -467,6 +520,7 @@
 
   (async function boot() {
     document.querySelector('.stat[data-tab="notFollowingBack"]').classList.add('active');
+    try { $('verLabel').textContent = 'v' + chrome.runtime.getManifest().version; } catch (e) { /* noop */ }
     await initTab();
     const current = await send({ type: 'getState' });
     if (current && current.state) applyState(current.state);

@@ -13,15 +13,19 @@ const U = self.SURUtil;
 const CMP = self.Compare;
 
 const DEFAULT_SETTINGS = {
-  reportUrl: 'https://wildeconforce.kr/unfollower-report/',
+  reportUrl: 'https://www.wildeconforce.com/unfollower-report',
   delayMin: 800,
   delayMax: 1500,
   includeNames: true
 };
 
+// 예전 기본값(더 이상 연결되지 않는 주소)이 저장돼 있으면 현재 기본값으로 바꿉니다.
+const DEAD_REPORT_URL = /^https?:\/\/(www\.)?wildeconforce\.kr\//i;
+
 const STATE_KEY = 'scanState';
 const RESULT_PREFIX = 'result:';
 const SNAP_PREFIX = 'snap:';
+const PEND_PREFIX = 'pend:';   // 급감이 의심돼 확정을 미룬 스캔의 팔로워 수
 
 let session = null;        // 현재 스캔 세션 (메모리)
 let pending = null;        // { runId, kind, resolve, reject }
@@ -33,7 +37,9 @@ let idleTimer = null;
 function getSettings() {
   return new Promise((resolve) => {
     chrome.storage.local.get(['settings'], (data) => {
-      resolve(Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {}));
+      const s = Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {});
+      if (DEAD_REPORT_URL.test(String(s.reportUrl || ''))) s.reportUrl = DEFAULT_SETTINGS.reportUrl;
+      resolve(s);
     });
   });
 }
@@ -58,6 +64,7 @@ function persistSession() {
     kindIndex: session.kindIndex,
     kinds: session.kinds,
     collected: session.collected,
+    expected: session.expected,
     method: session.method,
     completed: session.completed,
     notes: session.notes,
@@ -93,6 +100,7 @@ function publicState() {
     phase: session.phase,
     kind: session.kinds[session.kindIndex] || '',
     counts: session.collected,
+    expected: session.expected || {},
     message: session.message || '',
     error: session.error || '',
     notes: session.notes || [],
@@ -147,7 +155,10 @@ async function waitForTabComplete(tabId, timeoutMs) {
 }
 
 async function ensurePage(s, kind) {
-  const target = U.listUrl(s.platform, kind, s.me);
+  await ensureUrl(s, U.listUrl(s.platform, kind, s.me));
+}
+
+async function ensureUrl(s, target) {
   if (!target) throw new Error('대상 URL을 만들 수 없습니다. 계정 핸들을 확인해 주세요.');
   const tab = await getTab(s.tabId);
   if (!tab) throw new Error('대상 탭을 찾을 수 없습니다.');
@@ -163,6 +174,53 @@ async function ensurePage(s, kind) {
 }
 
 // ---------------------------------------------------------------------------
+// 프로필 숫자 읽기 — 수집이 끝까지 됐는지 대조하는 기준
+// ---------------------------------------------------------------------------
+/** @returns {Promise<{followers:{n:number,exact:boolean}|null, following:{n:number,exact:boolean}|null}>} */
+async function probeCounts(s) {
+  const none = { followers: null, following: null };
+  try {
+    s.phase = 'probe';
+    s.message = '프로필의 팔로워/팔로잉 수를 확인하는 중…';
+    persistSession();
+    broadcast();
+    await ensureUrl(s, U.profileUrl(s.platform, s.me));
+    await chrome.scripting.executeScript({
+      target: { tabId: s.tabId },
+      world: 'MAIN',
+      files: ['lib/util.js', 'platforms/' + s.platform + '.js', 'content/dom.js']
+    });
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: s.tabId },
+      world: 'MAIN',
+      func: async (platform, me) => {
+        const P = (window.__SUR_PLATFORMS__ || {})[platform];
+        if (!P || typeof P.profileCounts !== 'function') return null;
+        let counts = {};
+        try { counts = (await P.profileCounts(me)) || {}; } catch (e) { counts = {}; }
+        // 로그인 계정은 화면이 다 그려진 뒤(숫자를 읽은 뒤)에 읽습니다. X 는 왼쪽 메뉴가 늦게 그려집니다.
+        let owner = '';
+        for (let i = 0; i < 20 && !owner; i++) {
+          try { owner = typeof P.loginId === 'function' ? String(P.loginId() || '') : ''; } catch (e) { owner = ''; }
+          if (!owner && typeof P.loginId === 'function') await new Promise((r) => setTimeout(r, 250));
+          else break;
+        }
+        return Object.assign({}, counts, { owner: owner });
+      },
+      args: [s.platform, s.me]
+    });
+    const r = out && out[0] && out[0].result;
+    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch, owner: r.owner || '' } : none;
+  } catch (e) {
+    return none;
+  }
+}
+
+function kindLabel(kind) {
+  return kind === 'followers' ? '팔로워' : '팔로잉';
+}
+
+// ---------------------------------------------------------------------------
 // 주입
 // ---------------------------------------------------------------------------
 async function injectCollector(s, kind) {
@@ -172,6 +230,7 @@ async function injectCollector(s, kind) {
     kind: kind,
     me: s.me,
     runId: s.runId,
+    expected: (s.expected && s.expected[kind]) || null,
     delayMin: Math.max(300, Number(settings.delayMin) || 800),
     delayMax: Math.max(400, Number(settings.delayMax) || 1500)
   };
@@ -225,10 +284,14 @@ function collectKind(s, kind) {
 
 let reportChannel = null; // 미사용(향후 확장용)
 
+const SCAN_PLATFORMS = ['instagram', 'threads', 'x'];
+
 async function runScan(tabId, platform, me) {
   if (session && session.status === 'running') {
     throw new Error('이미 스캔이 진행 중입니다. 먼저 중단해 주세요.');
   }
+  if (SCAN_PLATFORMS.indexOf(platform) === -1) throw new Error('지원하지 않는 플랫폼입니다.');
+  if (unfollowBusy) throw new Error('언팔을 처리하는 중입니다. 잠시 뒤 다시 시도해 주세요.');
   session = {
     runId: 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     tabId: tabId,
@@ -239,6 +302,7 @@ async function runScan(tabId, platform, me) {
     status: 'running',
     phase: 'starting',
     collected: { followers: 0, following: 0 },
+    expected: { followers: null, following: null },
     method: {},
     completed: {},
     notes: [],
@@ -248,6 +312,11 @@ async function runScan(tabId, platform, me) {
   broadcast();
 
   try {
+    session.expected = await probeCounts(session);
+    session.ownerId = session.expected.owner || '';
+    if (session.expected.mismatch) {
+      throw new Error('지금 로그인된 계정이 @' + me + ' 가 아닙니다. 브라우저에서 @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.');
+    }
     for (let i = 0; i < session.kinds.length; i++) {
       const kind = session.kinds[i];
       session.kindIndex = i;
@@ -274,6 +343,14 @@ async function runScan(tabId, platform, me) {
       session.method[kind] = res.method || '';
       session.completed[kind] = res.complete !== false;
       if (res.notes && res.notes.length) session.notes = session.notes.concat(res.notes);
+      // 프로필 숫자보다 한참 적게 모였으면 목록 끝에 닿지 못한 것입니다. (빠진 계정이 "뒷삭"으로 잡히지 않도록)
+      const exp = session.expected[kind];
+      const got = CMP.toAccountList(session.data[kind]).length;
+      if (exp && !U.meetsExpected(got, exp)) {
+        session.completed[kind] = false;
+        session.notes = session.notes.concat(['프로필의 ' + kindLabel(kind) + ' ' + (exp.exact ? '' : '약 ') +
+          U.formatNumber(exp.n) + '명 중 ' + U.formatNumber(got) + '명만 수집했습니다. 목록을 끝까지 읽지 못해 미완료로 처리합니다.']);
+      }
     }
 
     if (session.status !== 'stopped') session.status = 'done';
@@ -293,6 +370,20 @@ async function runScan(tabId, platform, me) {
   }
 }
 
+// 직전 대비 팔로워가 이만큼(명·비율 중 큰 쪽) 이상 빠지면 수집 누락을 의심합니다.
+const SUSPECT_MIN = 10;
+const SUSPECT_RATIO = 0.1;
+
+function sameAccountSet(a, b) {
+  const x = CMP.toAccountList(a);
+  const y = CMP.toAccountList(b);
+  if (x.length < 5 || x.length !== y.length) return false;
+  const set = Object.create(null);
+  for (let i = 0; i < x.length; i++) set[x[i].u] = true;
+  for (let j = 0; j < y.length; j++) if (!set[y[j].u]) return false;
+  return true;
+}
+
 async function finalize(isError) {
   const s = session;
   if (!s) return;
@@ -304,18 +395,43 @@ async function finalize(isError) {
 
   const result = CMP.compare(data);
   const snapKey = SNAP_PREFIX + s.platform + ':' + s.me.toLowerCase();
-  const prev = await new Promise((resolve) => chrome.storage.local.get([snapKey], (d) => resolve(d[snapKey] || null)));
-  const diff = CMP.diffSnapshots(prev, {
-    followers: data.followers,
-    following: data.following,
-    scannedAt: new Date().toISOString()
-  });
+  const pendKey = PEND_PREFIX + s.platform + ':' + s.me.toLowerCase();
+  const stored = await new Promise((resolve) => chrome.storage.local.get([snapKey, pendKey], (d) => resolve(d || {})));
+  const prev = stored[snapKey] || null;
+  const pending = stored[pendKey] || null;
+
+  // 팔로워와 팔로잉이 완전히 같은 목록이면 같은 화면을 두 번 읽은 것입니다(탭 전환 실패 등).
+  if (sameAccountSet(data.followers, data.following)) {
+    s.completed.followers = false;
+    s.completed.following = false;
+    s.notes = s.notes.concat(['팔로워와 팔로잉이 똑같은 목록으로 수집되었습니다. 목록 전환에 실패한 것으로 보여 이번 결과는 신뢰할 수 없습니다.']);
+  }
 
   // 부분 수집(오류/중단/미완료) 판정 — 스냅샷 갱신 여부와 UI 안내에 사용
   const allComplete = s.kinds.every((k) => s.completed[k] === true);
   const isPartial = !!isError || s.status === 'stopped' || !allComplete;
 
+  // 부분 수집이면 "빠진 계정"이 실제 뒷삭인지 수집 누락인지 구분할 수 없으므로 비교하지 않습니다.
   const scannedAt = new Date().toISOString();
+  const diff = isPartial
+    ? { lostFollowers: [], unfollowedByMe: [] }
+    : CMP.diffSnapshots(prev, { followers: data.followers, following: data.following, scannedAt: scannedAt });
+
+  // 한 번에 너무 많이 줄었으면 수집 누락일 가능성이 큽니다.
+  // 스냅샷을 그대로 두고, 다시 스캔해도 비슷한 수가 나오면 그때 확정합니다.
+  const curFollowerCount = result.counts.followers;
+  let suspect = false;
+  if (!isPartial && prev) {
+    const prevCount = CMP.toAccountList(prev.followers).length;
+    const bigDrop = diff.lostFollowers.length >= Math.max(SUSPECT_MIN, Math.ceil(prevCount * SUSPECT_RATIO));
+    if (bigDrop) {
+      const tolerance = Math.max(3, Math.ceil(curFollowerCount * 0.02));
+      const confirmed = pending && typeof pending.followers === 'number' &&
+        Math.abs(pending.followers - curFollowerCount) <= tolerance;
+      suspect = !confirmed;
+    }
+  }
+
   const resultPayload = {
     v: 1,
     platform: s.platform,
@@ -330,11 +446,21 @@ async function finalize(isError) {
     followers: data.followers,
     following: data.following,
     method: s.method,
+    expected: s.expected || {},
+    ownerId: s.ownerId || '',
     complete: s.completed,
     notes: s.notes,
     partial: isPartial,
+    suspect: suspect,
     prevScannedAt: prev ? prev.scannedAt : ''
   };
+
+  if (isPartial) {
+    s.notes = s.notes.concat(['부분 수집이라 뒷삭 비교를 건너뛰고 스냅샷도 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
+  } else if (suspect) {
+    s.notes = s.notes.concat(['팔로워가 한 번에 ' + diff.lostFollowers.length + '명 줄었습니다. 수집 누락일 수 있어 스냅샷을 유지했습니다. 다시 스캔해 같은 결과가 나오면 확정됩니다.']);
+  }
+  resultPayload.notes = s.notes;
 
   const savedResult = await setLocal({ [RESULT_PREFIX + s.platform]: resultPayload });
   if (!savedResult.ok) {
@@ -343,8 +469,10 @@ async function finalize(isError) {
     s.storageError = savedResult.error;
   }
 
-  // 부분 수집일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
-  if (!isPartial) {
+  // 부분 수집·급감 의심일 때는 스냅샷을 덮어쓰지 않습니다. (잘못된 "뒷삭" 방지)
+  if (suspect) {
+    await setLocal({ [pendKey]: { followers: curFollowerCount, at: scannedAt } });
+  } else if (!isPartial) {
     const savedSnap = await setLocal({
       [snapKey]: { scannedAt: scannedAt, followers: data.followers, following: data.following }
     });
@@ -352,10 +480,108 @@ async function finalize(isError) {
       s.notes = s.notes.concat(['저장 공간이 부족해 스냅샷을 갱신하지 못했습니다. 설정 > “저장된 스냅샷 모두 삭제” 후 다시 스캔해 주세요.']);
       s.storageError = savedSnap.error;
     }
-  } else {
-    s.notes = s.notes.concat(['부분 수집이라 스냅샷을 갱신하지 않았습니다. 다음 완전 스캔에서 비교됩니다.']);
+    if (pending) await new Promise((resolve) => chrome.storage.local.remove([pendKey], resolve));
   }
   s.result = { counts: result.counts, lost: diff.lostFollowers.length };
+}
+
+// ---------------------------------------------------------------------------
+// 한 명 언팔 — 사용자가 팝업에서 직접 누른 계정만. 계정 보호를 위해 간격·하루 상한을 둡니다.
+// ---------------------------------------------------------------------------
+const UNFOLLOW_GAP_MS = 20000;   // 다음 언팔까지 최소 20초
+const UNFOLLOW_DAILY_MAX = 30;   // 플랫폼별 하루 30명
+const UNF_PREFIX = 'unf:';
+let unfollowBusy = false;
+
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+async function navigateTab(tabId, url) {
+  const tab = await getTab(tabId);
+  if (tab && normalizeUrl(tab.url) === normalizeUrl(url)) return;
+  await new Promise((resolve) => chrome.tabs.update(tabId, { url: url, active: true }, resolve));
+  const ok = await waitForTabComplete(tabId, 30000);
+  if (!ok) throw new Error('페이지 로딩이 지연되고 있습니다.');
+  await new Promise((r) => setTimeout(r, 1200));
+}
+
+async function unfollowOne(msg) {
+  if (session && session.status === 'running') return { ok: false, error: '스캔이 끝난 뒤에 언팔할 수 있습니다.' };
+  // 잠금은 await 전에 겁니다. (동시에 여러 번 눌러 간격·하루 상한을 건너뛰지 못하도록)
+  if (unfollowBusy) return { ok: false, error: '앞의 언팔을 처리하는 중입니다.' };
+  unfollowBusy = true;
+  try {
+    return await unfollowLocked(msg);
+  } finally {
+    unfollowBusy = false;
+  }
+}
+
+async function unfollowLocked(msg) {
+  const platform = msg.platform;
+  const acc = msg.account || {};
+  if (!acc.u || ['instagram', 'threads', 'x'].indexOf(platform) === -1) return { ok: false, error: '언팔할 수 없는 계정입니다.' };
+
+  const key = UNF_PREFIX + platform;
+  const stored = (await new Promise((resolve) => chrome.storage.local.get([key, RESULT_PREFIX + platform], resolve))) || {};
+  const day = todayKey();
+  const rec = stored[key] && stored[key].day === day ? stored[key] : { day: day, count: 0, last: (stored[key] && stored[key].last) || 0 };
+  const result = stored[RESULT_PREFIX + platform];
+  if (!result) return { ok: false, error: '스캔 결과가 없습니다. 먼저 스캔해 주세요.' };
+  const following = CMP.toAccountList(result.following);
+  const target = following.find((a) => a.u.toLowerCase() === String(acc.u).toLowerCase());
+  if (!target) return { ok: false, error: '@' + acc.u + ' 은(는) 팔로잉 목록에 없습니다.' };
+
+  const wait = rec.last + UNFOLLOW_GAP_MS - Date.now();
+  if (wait > 0) return { ok: false, waitSec: Math.ceil(wait / 1000), error: '계정 보호를 위해 ' + Math.ceil(wait / 1000) + '초 뒤에 다시 눌러 주세요.' };
+  if (rec.count >= UNFOLLOW_DAILY_MAX) return { ok: false, error: '오늘은 ' + UNFOLLOW_DAILY_MAX + '명까지만 언팔할 수 있습니다(계정 보호). 내일 다시 해 주세요.' };
+
+  const tab = msg.tabId ? await getTab(msg.tabId) : null;
+  if (!tab || U.detectPlatformFromUrl(tab.url || '') !== platform) {
+    return { ok: false, error: (U.PLATFORMS[platform] || {}).label + ' 탭에서 팝업을 열고 눌러 주세요.' };
+  }
+
+  try {
+    // X·인스타는 그 사람 프로필의 버튼을 누르는 방식이라 먼저 프로필로 이동합니다.
+    if (platform === 'x' || platform === 'instagram') await navigateTab(tab.id, U.profileUrl(platform, target.u));
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      files: ['lib/util.js', 'platforms/' + platform + '.js', 'content/dom.js']
+    });
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: async (p, a, me, owner) => {
+        const P = (window.__SUR_PLATFORMS__ || {})[p];
+        if (!P || typeof P.unfollow !== 'function') return { ok: false, error: '이 플랫폼은 언팔을 지원하지 않습니다.' };
+        try { return await P.unfollow(a, me, owner); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
+      },
+      args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me, result.ownerId || '']
+    });
+    const res = (out && out[0] && out[0].result) || { ok: false, error: '응답이 없습니다.' };
+    // 실패해도 요청은 나갔을 수 있으므로 간격은 지킵니다.
+    rec.last = Date.now();
+    if (res.ok || res.attempted) rec.count += 1;
+    if (res.ok) {
+      // 결과에서도 빼서 목록이 바로 맞게 보이도록 합니다. (스냅샷은 다음 스캔에서 갱신)
+      result.following = following.filter((a) => a.u !== target.u);
+      const cmp = CMP.compare({ followers: result.followers, following: result.following });
+      result.counts = cmp.counts;
+      result.notFollowingBack = cmp.notFollowingBack;
+      result.fans = cmp.fans;
+      result.mutual = cmp.mutual;
+      await setLocal({ [RESULT_PREFIX + platform]: result });
+    }
+    await setLocal({ [key]: rec });
+    return Object.assign({}, res, { left: UNFOLLOW_DAILY_MAX - rec.count, gapSec: UNFOLLOW_GAP_MS / 1000 });
+  } catch (e) {
+    rec.last = Date.now();
+    await setLocal({ [key]: rec });
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +592,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // 주입된 수집기에서 올라오는 메시지
   if (msg.from === 'sur-bridge') {
-    handleCollectorMessage(msg);
+    handleCollectorMessage(msg, sender);
     return;
   }
 
@@ -394,17 +620,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'unfollow') {
+    unfollowOne(msg).then(sendResponse);
+    return true;
+  }
+
   if (msg.type === 'clearSnapshot') {
-    const key = SNAP_PREFIX + msg.platform + ':' + String(msg.me || '').toLowerCase();
-    chrome.storage.local.remove([key, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
+    const who = msg.platform + ':' + String(msg.me || '').toLowerCase();
+    chrome.storage.local.remove([SNAP_PREFIX + who, PEND_PREFIX + who, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
     return true;
   }
 });
 
-function handleCollectorMessage(msg) {
+const HANDLE_RE = /^[A-Za-z0-9._]{1,60}$/;
+
+/** 수집기가 올린 계정 목록에서 핸들 형식이 맞는 것만 남깁니다 */
+function cleanAccounts(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 50000; i++) {
+    const a = list[i];
+    if (!a || typeof a.u !== 'string' || !HANDLE_RE.test(a.u)) continue;
+    const acc = { u: a.u, n: typeof a.n === 'string' ? a.n.slice(0, 120) : '' };
+    if (a.id !== undefined && a.id !== null && /^\d{1,25}$/.test(String(a.id))) acc.id = String(a.id);
+    out.push(acc);
+  }
+  return out;
+}
+
+function handleCollectorMessage(msg, sender) {
   if (!session || !pending) return;
+  if (!sender || !sender.tab || sender.tab.id !== session.tabId || sender.frameId !== 0) return;
   const p = msg.payload || {};
-  if (p.runId && p.runId !== session.runId) return;
+  if (p.runId !== session.runId) return;
 
   if (msg.type === 'progress') {
     session.collected[p.kind] = p.count;
@@ -439,7 +687,8 @@ function handleCollectorMessage(msg) {
     if (!cur || cur.kind !== p.kind) return;
     pending = null;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-    cur.resolve({ accounts: p.accounts || [], method: p.method, complete: p.complete, notes: p.notes || [] });
+    cur.resolve({ accounts: cleanAccounts(p.accounts), method: p.method, complete: p.complete,
+      notes: Array.isArray(p.notes) ? p.notes.map(String).slice(0, 50) : [] });
     return;
   }
 

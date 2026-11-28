@@ -46,6 +46,19 @@
       return '';
     },
 
+    /** 프로필 헤더의 팔로워/팔로잉 링크 숫자 (목록 페이지에는 숫자가 없어 프로필에서 읽습니다) */
+    profileCounts: async function (me) {
+      var U = root.SURUtil;
+      var out = { followers: null, following: null };
+      var base = '/' + String(me || '');
+      for (var t = 0; t < 40 && (!out.followers || !out.following); t++) {
+        if (!out.followers) out.followers = linkCount([base + '/verified_followers', base + '/followers']);
+        if (!out.following) out.following = linkCount([base + '/following']);
+        if (!out.followers || !out.following) await U.sleep(250);
+      }
+      return out;
+    },
+
     prepare: async function (kind, ctx) {
       // 목록은 페이지 자체이므로 별도 모달을 열 필요 없음.
       var D = root.SURDOM;
@@ -55,6 +68,54 @@
       return true;
     },
 
+    /**
+     * 한 명 언팔. X 는 언팔 API 가 자주 바뀌어, 그 사람 프로필의 "팔로잉" 버튼을 눌러 확인까지 누릅니다.
+     * 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
+     */
+    /** 지금 로그인된 계정의 핸들 (왼쪽 메뉴의 내 프로필 링크) */
+    loginId: function () {
+      var mine = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+      return mine ? String(mine.getAttribute('href') || '').replace(/^\//, '').toLowerCase() : '';
+    },
+
+    unfollow: async function (acc, me, owner) {
+      var D = root.SURDOM;
+      var U = root.SURUtil;
+      var cur = await D.waitFor(function () { return P.loginId(); }, 5000, 250);
+      if (!cur || !owner || cur !== String(owner).toLowerCase()) return { ok: false, error: '스캔할 때와 지금 로그인된 계정이 다르거나 확인할 수 없습니다. 다시 스캔한 뒤 시도해 주세요.' };
+      if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
+        return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
+      }
+      // 프로필 헤더의 버튼만 봅니다. 아래 "추천" 목록의 팔로우 버튼과 섞이지 않도록.
+      var header = function () {
+        var col = document.querySelector('[data-testid="primaryColumn"]') || document;
+        return col.querySelector('[data-testid="placementTracking"]') || col;
+      };
+      var btn = await D.waitFor(function () { return header().querySelector('[data-testid$="-unfollow"]'); }, 10000, 250);
+      if (!btn) {
+        if (header().querySelector('[data-testid$="-follow"]')) return { ok: true, already: true };
+        return { ok: false, error: '@' + acc.u + ' 프로필에서 팔로잉 버튼을 찾지 못했습니다.' };
+      }
+      var box = btn.closest('[data-testid="placementTracking"]') || btn.parentElement || header();
+      btn.click();
+      var confirm = await D.waitFor(function () { return document.querySelector('[data-testid="confirmationSheetConfirm"]'); }, 5000, 200);
+      if (!confirm) return { ok: false, error: '언팔 확인 창이 뜨지 않았습니다.' };
+      confirm.click();
+      // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
+      // 반영 신호: 헤더에 "팔로우" 버튼이 생기거나, 확인 창이 닫힌 뒤 "팔로잉" 버튼이 사라짐. X 화면 갱신이 늦을 때가 있어 10초 기다립니다.
+      var done = await D.waitFor(function () {
+        if (box.querySelector('[data-testid$="-follow"]') || header().querySelector('[data-testid$="-follow"]')) return true;
+        return !document.querySelector('[data-testid="confirmationSheetConfirm"]') && !header().querySelector('[data-testid$="-unfollow"]');
+      }, 10000, 250);
+      // 화면이 잠깐 비었다가 다시 그려지는 경우를 걸러냅니다.
+      if (done) {
+        await U.sleep(600);
+        if (header().querySelector('[data-testid$="-unfollow"]') && !header().querySelector('[data-testid$="-follow"]')) done = false;
+      }
+      await U.sleep(300);
+      return done ? { ok: true } : { ok: false, attempted: true, error: '언팔이 반영됐는지 확인하지 못했습니다. 프로필을 확인해 주세요.' };
+    },
+
     domCollect: async function (kind, ctx) {
       var D = root.SURDOM;
       var accounts = [];
@@ -62,7 +123,9 @@
       function collect() {
         var out = [];
         var seen = Object.create(null);
-        var cells = document.querySelectorAll('[data-testid="UserCell"]');
+        // 오른쪽 "팔로우 추천" 칸에도 UserCell 이 있으므로 본문 열에서만 읽습니다.
+        var scope = document.querySelector('[data-testid="primaryColumn"]') || document;
+        var cells = scope.querySelectorAll('[data-testid="UserCell"]');
         for (var i = 0; i < cells.length; i++) {
           var cell = cells[i];
           var link = cell.querySelector('a[href^="/"][role="link"], a[href^="/"]');
@@ -85,6 +148,7 @@
         collect: collect,
         onBatch: function (added, total) { ctx.progress(kind, total, 'DOM'); accounts = accounts.concat(added); },
         shouldStop: ctx.shouldStop,
+        onHidden: ctx.onHidden,
         maxRounds: 1200,
         settleRounds: 6,
         delayMin: 700,
@@ -96,9 +160,21 @@
         var empty = D.normText(document.body ? document.body.innerText : '').slice(0, 120);
         throw new Error('목록을 읽지 못했습니다. 로그인 상태와 페이지를 확인해 주세요. (' + empty + ')');
       }
-      return { accounts: accounts, complete: true, rounds: res.rounds };
+      return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds, hidden: res.hidden };
     }
   };
+
+  function linkCount(hrefs) {
+    for (var i = 0; i < hrefs.length; i++) {
+      var links = document.querySelectorAll('a[href]');
+      for (var j = 0; j < links.length; j++) {
+        if ((links[j].getAttribute('href') || '').toLowerCase() !== hrefs[i].toLowerCase()) continue;
+        var c = root.SURUtil.parseCount(links[j].textContent);
+        if (c) return c;
+      }
+    }
+    return null;
+  }
 
   root.__SUR_PLATFORMS__ = root.__SUR_PLATFORMS__ || {};
   root.__SUR_PLATFORMS__.x = P;

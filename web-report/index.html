@@ -3,18 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-adsense-account" content="ca-pub-1141066737443335">
+<script>
+  /* 확장이 넘긴 결과(#report=…)를 볼 때는 주소에서 결과를 빼 두고(app.js 가 이어 받음),
+     광고·분석 스크립트를 아예 불러오지 않습니다. 그 밖의 방문에만 애드센스 자동 광고와 GA 를 붙입니다. */
+  (function () {
+    var report = false;
+    try {
+      var h = location.hash || '';
+      if (/report=/.test(h)) { report = true; window.__SUR_HASH__ = h; history.replaceState(null, '', location.pathname + location.search); }
+    } catch (e) { /* noop */ }
+    window.__SUR_NO_THIRD_PARTY__ = report;
+    if (report) return;
+    function add(src, cross) {
+      var s = document.createElement('script');
+      s.async = true; s.src = src;
+      if (cross) s.crossOrigin = 'anonymous';
+      document.head.appendChild(s);
+    }
+    add('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1141066737443335', true);
+    add('https://www.googletagmanager.com/gtag/js?id=G-W824RRMKEE');
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    window.gtag('js', new Date());
+    window.gtag('config', 'G-W824RRMKEE');
+  })();
+</script>
 <title>뒷삭 레이더 — SNS 비맞팔·뒷삭(언팔로우) 찾기 무료 도구</title>
 <meta name="description" content="Threads·Instagram·X·Facebook에서 나만 팔로우한 계정(비맞팔), 새로 나를 언팔로우한 계정(뒷삭), 상대만 팔로우한 계정을 1초 만에 정리합니다. 파일은 서버로 전송되지 않고 브라우저 안에서만 분석됩니다.">
 <meta name="keywords" content="뒷삭, 언팔로우 확인, 비맞팔 찾기, 맞팔 확인, 인스타그램 맞팔, 스레드 맞팔, 트위터 맞팔, 팔로워 정리">
 <meta name="robots" content="index,follow">
-<link rel="canonical" href="https://wildeconforce.kr/unfollower-report/">
+<link rel="canonical" href="https://www.wildeconforce.com/unfollower-report">
 <meta property="og:type" content="website">
 <meta property="og:title" content="뒷삭 레이더 — SNS 비맞팔·뒷삭 찾기">
 <meta property="og:description" content="내 SNS 팔로워·팔로잉을 브라우저 안에서만 비교해 비맞팔과 새로 뒷삭한 계정을 정리합니다. 설치 없이 파일 업로드로 바로 사용.">
-<meta property="og:image" content="og-image.png">
+<meta property="og:image" content="https://www.wildeconforce.com/unfollower-report/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="/unfollower-report/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/unfollower-report/styles.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -33,7 +59,7 @@
 
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand" href="./">
+    <a class="brand" href="/unfollower-report/">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l4-4"></path>
@@ -52,7 +78,7 @@
 <!-- 상단 반응형 배너 광고 -->
 <div class="container ad-top">
   <div class="ad-slot" data-slot="top" aria-label="광고">
-    <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
+    <ins class="adsbygoogle" style="display:block" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
     <span class="ad-ph">광고 영역 · YOUR_ADSENSE_CLIENT_ID / YOUR_SLOT_ID_TOP</span>
   </div>
 </div>
@@ -137,7 +163,7 @@
 
         <div class="ad-infeed">
           <div class="ad-slot" data-slot="infeed" aria-label="광고">
-            <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="fluid" data-ad-layout="in-article"></ins>
+            <ins class="adsbygoogle" style="display:block" data-ad-client="" data-ad-slot="" data-ad-format="fluid" data-ad-layout-key="-gw-3+1f-3d+2z"></ins>
             <span class="ad-ph">인피드 광고 영역 · YOUR_SLOT_ID_INFEED</span>
           </div>
         </div>
@@ -280,7 +306,7 @@
 
     <aside class="side-col">
       <div class="ad-slot tall" data-slot="side" aria-label="광고">
-        <ins class="adsbygoogle" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
+        <ins class="adsbygoogle" style="display:block" data-ad-client="" data-ad-slot="" data-ad-format="auto" data-full-width-responsive="true"></ins>
         <span class="ad-ph">사이드 광고 영역 · YOUR_SLOT_ID_SIDE</span>
       </div>
 
@@ -295,6 +321,14 @@
           <li>이벤트·협업 계정의 관계 변화 추적</li>
           <li>계정을 키우며 팔로워 질 관리</li>
         </ul>
+      </div>
+
+      <div class="card tip support" id="supportBox" hidden>
+        <h3>도움이 됐다면</h3>
+        <p>광고 없이 쓰는 확장프로그램을 계속 고쳐 나가는 데 보탬이 됩니다.</p>
+        <img class="support-qr" id="supportQr" alt="카카오페이 1,000원 송금 QR" width="148" height="148" hidden>
+        <p class="support-hint">PC에서는 폰 카메라로 찍고, 폰에서는 버튼을 누르세요. (카카오페이)</p>
+        <a class="btn primary" id="supportLink" href="#" target="_blank" rel="noopener noreferrer">☕ 1,000원으로 응원하기</a>
       </div>
 
       <div class="card tip">
@@ -318,7 +352,7 @@
     <div class="footer-links">
       <a href="#how">사용법</a>
       <a href="#privacy">개인정보</a>
-      <a href="privacy.html">개인정보처리방침</a>
+      <a href="/unfollower-report/privacy.html">개인정보처리방침</a>
       <a href="#faq">FAQ</a>
       <a href="#top">맨 위로</a>
     </div>
@@ -326,11 +360,11 @@
   <div class="container copyright">© <span id="year">2026</span> 뒷삭 레이더. Meta · Google · X와 무관한 독립 도구입니다.</div>
 </footer>
 
-<script src="lib/lz.js"></script>
-<script src="lib/compare.js"></script>
-<script src="lib/csv.js"></script>
-<script src="lib/zip.js"></script>
-<script src="lib/parsers.js"></script>
-<script src="app.js"></script>
+<script src="/unfollower-report/lib/lz.js"></script>
+<script src="/unfollower-report/lib/compare.js"></script>
+<script src="/unfollower-report/lib/csv.js"></script>
+<script src="/unfollower-report/lib/zip.js"></script>
+<script src="/unfollower-report/lib/parsers.js"></script>
+<script src="/unfollower-report/app.js"></script>
 </body>
 </html>
