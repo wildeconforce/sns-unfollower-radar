@@ -214,23 +214,26 @@
       log: function (msg) { post('note', { message: msg }); }
     };
 
+    // H3: 배경이 이미 6~30 으로 자르지만, 페이지 쪽에서도 다시 한 번 자릅니다(주입 설정을 신뢰하지 않음).
+    var n = Math.max(6, Math.min(30, Math.floor(Number(CFG.n)) || 12));
+
     try {
       if (kind === 'ghost-ig') {
         if (typeof platform.ghostCollect !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
-        var res = await platform.ghostCollect(CFG.n || 12, ctx);
-        post('done', { kind: kind, posts: res.posts, accounts: res.accounts, notes: res.notes || [] });
+        var res = await platform.ghostCollect(n, ctx);
+        post('done', { kind: kind, posts: res.posts, failed: res.failed || 0, accounts: res.accounts, notes: res.notes || [] });
         return;
       }
       if (kind === 'ghost-list') {
         if (typeof platform.ghostListPosts !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
-        var listResult = await platform.ghostListPosts(CFG.n || 12, ctx);
+        var listResult = await platform.ghostListPosts(n, ctx);
         post('done', { kind: kind, codes: listResult.codes, notes: listResult.notes || [] });
         return;
       }
       if (kind === 'ghost-post') {
         if (typeof platform.ghostPostReactions !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
         var postResult = await platform.ghostPostReactions(CFG.postCode, ctx);
-        post('done', { kind: kind, accounts: postResult.accounts, notes: postResult.notes || [] });
+        post('done', { kind: kind, accounts: postResult.accounts, notes: postResult.notes || [], ok: postResult.ok !== false });
         return;
       }
       post('error', { kind: kind, message: '알 수 없는 수집 종류입니다 (' + kind + ')' });

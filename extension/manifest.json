@@ -3,7 +3,7 @@
   "name": "뒷삭 레이더 — SNS 비맞팔·뒷삭 찾기",
   "short_name": "뒷삭 레이더",
   "version": "1.2.0",
-  "description": "Threads·Instagram·X에서 비맞팔, 새로 뒷삭한 계정, 상대만 팔로우한 계정을 내 브라우저 안에서만 찾아냅니다.",
+  "description": "Threads·Instagram·X에서 비맞팔·뒷삭·유령 팔로워(반응 없는 팔로워)를 찾고, 원하는 계정만 두 번 눌러 언팔로우까지 브라우저 안에서 처리합니다.",
   "permissions": [
     "storage",
     "scripting"

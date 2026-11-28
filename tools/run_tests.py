@@ -585,6 +585,22 @@ def test_coupang():
     ok("끄기: 카드 미렌더", q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
        str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
 
+    # 9-8 (L5) 확장이 넘긴 #report= 결과 화면(__SUR_NO_THIRD_PARTY__=true)에서는 미리보기여도 쿠팡을 숨깁니다.
+    ctx = new_ctx()
+    ctx.eval("var __DOM_TREE__ = %s;" % json.dumps(html_tree(), ensure_ascii=False))
+    ctx.eval("var __HASH__ = '';")
+    ctx.eval("var __SEARCH__ = '?coupang=preview';")
+    eval_file(ctx, "tools/dom_shim.js")
+    ctx.eval("window.__SUR_NO_THIRD_PARTY__ = true;")
+    for lib in ("web-report/lib/lz.js", "web-report/lib/compare.js", "web-report/lib/csv.js",
+                "web-report/lib/zip.js", "web-report/lib/parsers.js"):
+        eval_file(ctx, lib)
+    eval_file(ctx, "web-report/app.js")
+    drain(ctx)
+    ok("L5: __SUR_NO_THIRD_PARTY__ 이면 미리보기여도 쿠팡 카드 숨김",
+       q(ctx, "document.querySelectorAll('.coupang-card').length") == 0,
+       str(q(ctx, "document.querySelectorAll('.coupang-card').length")))
+
 
 # ---------------------------------------------------------------------------
 # 5) HTML / CSS 정적 검사
@@ -629,6 +645,22 @@ def test_html_css():
         ok("아이콘 파일 %s" % icon, os.path.exists(os.path.join(ROOT, "extension", icon)))
     ok("팝업 파일", os.path.exists(os.path.join(ROOT, "extension", manifest["action"]["default_popup"])))
     ok("서비스워커 파일", os.path.exists(os.path.join(ROOT, "extension", manifest["background"]["service_worker"])))
+
+    # H4: manifest 설명이 132자 이내이고 언팔·유령을 반영하는지, host_permissions 가 5개(threads.net·twitter.com 포함)인지
+    desc = manifest.get("description", "")
+    ok("manifest.description <= 132자", len(desc) <= 132, str(len(desc)))
+    ok("manifest.description 에 유령·언팔 반영", ("유령" in desc or "언팔" in desc), desc)
+    ok("host_permissions 5개(threads.net·twitter.com 포함)", len(manifest["host_permissions"]) == 5 and
+       any("threads.net" in h for h in manifest["host_permissions"]) and
+       any("twitter.com" in h for h in manifest["host_permissions"]), manifest["host_permissions"])
+
+    # H3: 인스타 유령 수집의 요청 예산·대댓글 상한·연속 실패 중단 상수가 코드에 그대로 있는지(회귀 방지).
+    # (예산을 다 채우는 시나리오는 e2e 로 실제 돌리기엔 비용이 커, 상수 존재만 정적으로 확인합니다.)
+    ig_src = open(os.path.join(ROOT, "extension/platforms/instagram.js"), encoding="utf-8").read()
+    ok("H3: 요청 예산(REQUEST_BUDGET=300)", "REQUEST_BUDGET = 300" in ig_src)
+    ok("H3: 글당 대댓글 상한(CHILD_COMMENT_CAP=20)", "CHILD_COMMENT_CAP = 20" in ig_src)
+    ok("H3: 연속 실패 2회 중단", "consecutiveFailures >= 2" in ig_src)
+    ok("H3: 대댓글 요청 사이 지연", "await ctx.delay(); // H3: 대댓글 요청 사이에도 지연" in ig_src)
 
     # 팝업 HTML 의 스크립트/스타일 참조 확인
     popup = open(os.path.join(ROOT, "extension/popup.html"), encoding="utf-8").read()
@@ -703,6 +735,19 @@ def test_popup():
     ok("목록 행 렌더", q(ctx, "document.getElementById('list').children.length") >= 1,
        str(q(ctx, "document.getElementById('list').children.length")))
     ok("스캔 버튼 활성", q(ctx, "document.getElementById('scanBtn').disabled") is False)
+
+    # M3: 언팔 버튼 더블클릭 방지 — 무장 직후(같은 동기 실행 안) 두 번째 클릭은 무시해야 합니다.
+    unf_text = q(ctx, "document.querySelector('.unf-btn') ? document.querySelector('.unf-btn').textContent : ''")
+    ok("언팔 버튼 존재(기본 탭=비맞팔)", unf_text == "언팔", unf_text)
+    # drain() 은 이 하네스의 가짜 setTimeout 이 지연과 무관하게 모든 타이머를 바로 돌리므로(무장 해제용
+    # 4초 타이머까지 돌아버림), 더블클릭의 동기 처리 결과는 drain 전에 확인합니다.
+    q(ctx, "document.querySelector('.unf-btn').click(); document.querySelector('.unf-btn').click();")
+    unf_msgs = json.loads(q(ctx, "JSON.stringify(__chromeLog.messages.filter(function(m){return m.type==='unfollow'}))"))
+    ok("M3: 무장 직후 더블클릭은 무시(언팔 메시지 안 나감)", len(unf_msgs) == 0, str(unf_msgs))
+    ok("M3: 더블클릭 후에도 여전히 무장 상태(정말?)", q(ctx, "document.querySelector('.unf-btn').textContent") == "정말?",
+       q(ctx, "document.querySelector('.unf-btn').textContent"))
+    ok("M3: 무장 중 알림에 대상 핸들 표시", "@" in q(ctx, "document.getElementById('notice').textContent"),
+       q(ctx, "document.getElementById('notice').textContent"))
 
     # 스캔 시작 메시지
     q(ctx, "document.getElementById('scanBtn').click()")

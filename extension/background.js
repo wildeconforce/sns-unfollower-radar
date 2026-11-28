@@ -16,7 +16,6 @@ const DEFAULT_SETTINGS = {
   reportUrl: 'https://www.wildeconforce.com/unfollower-report',
   delayMin: 800,
   delayMax: 1500,
-  includeNames: true,
   ghostPosts: 12
 };
 
@@ -43,6 +42,8 @@ function getSettings() {
     chrome.storage.local.get(['settings'], (data) => {
       const s = Object.assign({}, DEFAULT_SETTINGS, (data && data.settings) || {});
       if (DEAD_REPORT_URL.test(String(s.reportUrl || ''))) s.reportUrl = DEFAULT_SETTINGS.reportUrl;
+      // L6: https 가 아닌 주소가 저장소에 들어 있으면(이전 버전·수동 조작 등) 기본 주소로 되돌립니다.
+      if (!/^https:\/\//i.test(String(s.reportUrl || ''))) s.reportUrl = DEFAULT_SETTINGS.reportUrl;
       resolve(s);
     });
   });
@@ -218,7 +219,7 @@ async function probeCounts(s) {
       args: [s.platform, s.me]
     });
     const r = out && out[0] && out[0].result;
-    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch, owner: r.owner || '' } : none;
+    return r ? { followers: r.followers || null, following: r.following || null, mismatch: !!r.mismatch, verified: !!r.verified, owner: r.owner || '' } : none;
   } catch (e) {
     return none;
   }
@@ -290,9 +291,27 @@ function collectKind(s, kind) {
   });
 }
 
-let reportChannel = null; // 미사용(향후 확장용)
-
 const SCAN_PLATFORMS = ['instagram', 'threads', 'x'];
+
+// L1: 플랫폼별 핸들 형식. 메시지로 받은 me 를 URL·선택자에 쓰기 전에 거부합니다.
+const HANDLE_FORMAT = {
+  x: /^[A-Za-z0-9_]{1,15}$/,
+  threads: /^[A-Za-z0-9._]{1,30}$/,
+  instagram: /^[A-Za-z0-9._]{1,30}$/
+};
+function validMe(platform, me) {
+  const re = HANDLE_FORMAT[platform];
+  return !!re && typeof me === 'string' && re.test(me);
+}
+
+// L8: 콘텐츠 스크립트가 늘어도 안전하도록, 동작을 일으키는 메시지는 확장 자신(팝업·옵션 페이지)에서 온 것만
+// 받습니다. sender.url 이 우리 확장의 chrome-extension:// 주소인지로 판단합니다 — 콘텐츠 스크립트라면
+// sender.url 이 그 사이트(https://...) 주소이므로 걸러집니다. (sender.tab 유무만으로는 팝업을 테스트
+// 자동화가 탭으로 열 때도 거짓 차단될 수 있어 쓰지 않습니다.)
+function isTrustedSender(sender) {
+  return !!sender && sender.id === chrome.runtime.id &&
+    typeof sender.url === 'string' && sender.url.indexOf('chrome-extension://' + chrome.runtime.id + '/') === 0;
+}
 
 async function runScan(tabId, platform, me) {
   if (session && session.status === 'running') {
@@ -322,8 +341,20 @@ async function runScan(tabId, platform, me) {
   try {
     session.expected = await probeCounts(session);
     session.ownerId = session.expected.owner || '';
+    // H2: "입력 핸들 = 로그인 계정" 확인을 fail-closed 로 — 확인하지 못하면(이전엔 통과) 중단합니다.
     if (session.expected.mismatch) {
       throw new Error('지금 로그인된 계정이 @' + me + ' 가 아닙니다. 브라우저에서 @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.');
+    }
+    if (!session.ownerId) {
+      throw new Error('로그인 계정을 확인하지 못했습니다. 로그인한 뒤 다시 시도해 주세요.');
+    }
+    if (platform === 'x' && session.ownerId.toLowerCase() !== me.toLowerCase()) {
+      throw new Error('지금 로그인된 계정(@' + session.ownerId + ')이 @' + me + ' 가 아닙니다. @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.');
+    }
+    // 인스타·스레드는 ownerId 가 계정 번호(ds_user_id)라 핸들과 직접 비교할 수 없어, probeCounts 가
+    // 별도 수단(web_profile_info/헤더 판정, loggedInHandle/내 프로필 링크)으로 확인했는지를 봅니다.
+    if ((platform === 'instagram' || platform === 'threads') && !session.expected.verified) {
+      throw new Error('로그인 계정을 확인하지 못했습니다. 페이지를 새로고침한 뒤 다시 스캔해 주세요.');
     }
     for (let i = 0; i < session.kinds.length; i++) {
       const kind = session.kinds[i];
@@ -421,10 +452,12 @@ const GHOST_PAGE_URL = {
   x: (me, code) => 'https://x.com/' + me + '/status/' + code
 };
 
-/** 스레드·X: 글 목록을 모은 뒤 글마다 반응자를 모읍니다 (ensureUrl/injectCollector/collectKind 재사용). */
+/** 스레드·X: 글 목록을 모은 뒤 글마다 반응자를 모읍니다 (ensureUrl/injectCollector/collectKind 재사용).
+ *  @returns {Promise<number>} 반응을 하나도 읽지 못한(실패한) 글 수 (M4) */
 async function collectGhostPosts(s, codes, engaged) {
+  let failed = 0;
   for (let i = 0; i < codes.length; i++) {
-    if (s.status === 'stopped') return;
+    if (s.status === 'stopped') return failed;
     s.phase = 'post';
     s.ghost.postsRead = i;
     s.message = '글 ' + (i + 1) + '/' + codes.length + ' 읽는 중…';
@@ -433,34 +466,40 @@ async function collectGhostPosts(s, codes, engaged) {
 
     let postAccounts = [];
     let postNotes = [];
+    let postOk = true;
     if (s.platform === 'threads') {
       await ensureUrl(s, GHOST_PAGE_URL.threads(s.me, codes[i]));
       await injectCollector(s, 'ghost-post', { postCode: codes[i] });
       const r = await collectKind(s, 'ghost-post');
-      if (r.stopped) { s.status = 'stopped'; return; }
+      if (r.stopped) { s.status = 'stopped'; return failed; }
       postAccounts = r.accounts || [];
       postNotes = r.notes || [];
+      postOk = r.ok !== false;
     } else {
       // X: 좋아요 페이지와 글 상세(답글) 페이지, 두 번 이동합니다.
       await ensureUrl(s, GHOST_PAGE_URL.x(s.me, codes[i]) + '/likes');
       await injectCollector(s, 'ghost-post', { postCode: codes[i], postPage: 'likes' });
       const rl = await collectKind(s, 'ghost-post');
-      if (rl.stopped) { s.status = 'stopped'; return; }
+      if (rl.stopped) { s.status = 'stopped'; return failed; }
       postAccounts = postAccounts.concat(rl.accounts || []);
       postNotes = postNotes.concat(rl.notes || []);
 
       await ensureUrl(s, GHOST_PAGE_URL.x(s.me, codes[i]));
       await injectCollector(s, 'ghost-post', { postCode: codes[i], postPage: 'replies' });
       const rr = await collectKind(s, 'ghost-post');
-      if (rr.stopped) { s.status = 'stopped'; return; }
+      if (rr.stopped) { s.status = 'stopped'; return failed; }
       postAccounts = postAccounts.concat(rr.accounts || []);
       postNotes = postNotes.concat(rr.notes || []);
+      // 좋아요·답글 둘 다 읽기 자체가 실패했을 때만 "이 글은 못 읽음"으로 셉니다(반응 0회는 실패가 아님).
+      postOk = rl.ok !== false || rr.ok !== false;
     }
 
+    if (!postOk) failed++;
     mergeEngaged(engaged, postAccounts);
     if (postNotes.length) s.notes = s.notes.concat(postNotes);
     s.ghost.postsRead = i + 1;
   }
+  return failed;
 }
 
 /** 지금 로그인 계정이 스캔 때 기록한 ownerId 와 같은지 확인합니다. 다르거나 확인할 수 없으면 오류. */
@@ -487,7 +526,7 @@ async function assertSameLogin(s, platform, ownerId) {
   }
 }
 
-async function runGhost(tabId, platform, me, n) {
+async function runGhost(tabId, platform, msgMe, n) {
   if (session && session.status === 'running') throw new Error('이미 스캔 또는 유령 팔로워 찾기가 진행 중입니다. 먼저 중단해 주세요.');
   if (SCAN_PLATFORMS.indexOf(platform) === -1) throw new Error('지원하지 않는 플랫폼입니다.');
   if (unfollowBusy) throw new Error('언팔을 처리하는 중입니다. 잠시 뒤 다시 시도해 주세요.');
@@ -501,6 +540,16 @@ async function runGhost(tabId, platform, me, n) {
   }
   if (scan.partial || (scan.complete && scan.complete.followers === false)) {
     throw new Error('팔로워 스캔이 끝까지 완료되지 않았습니다. 먼저 스캔을 끝까지 마친 뒤 다시 시도해 주세요.');
+  }
+
+  // H1: 유령 찾기는 팝업이 보낸 핸들이 아니라 스캔할 때 저장된 계정(scan.me) 기준으로만 실행합니다.
+  // (입력 칸의 값은 스캔 뒤에도 바뀔 수 있어, 그대로 쓰면 로그인은 그대로인데 남의 글을 읽게 됩니다.)
+  const me = scan.me;
+  if (String(msgMe || '').toLowerCase() !== String(me || '').toLowerCase()) {
+    throw new Error('스캔한 계정(@' + me + ')과 입력한 핸들이 다릅니다. 다시 스캔해 주세요.');
+  }
+  if (platform === 'x' && String(scan.ownerId || '').toLowerCase() !== String(me).toLowerCase()) {
+    throw new Error('스캔 결과의 로그인 계정 정보가 올바르지 않습니다. 다시 스캔해 주세요.');
   }
 
   session = {
@@ -527,6 +576,7 @@ async function runGhost(tabId, platform, me, n) {
 
     const engaged = Object.create(null);
     let postsRead = 0;
+    let postsFailed = 0;
 
     if (platform === 'instagram') {
       await ensureUrl(session, U.profileUrl(platform, me));
@@ -540,6 +590,7 @@ async function runGhost(tabId, platform, me, n) {
         session.message = '사용자가 중단했습니다.';
       } else {
         postsRead = res.posts || 0;
+        postsFailed = res.failed || 0;
         mergeEngaged(engaged, res.accounts);
         if (res.notes && res.notes.length) session.notes = session.notes.concat(res.notes);
       }
@@ -558,12 +609,21 @@ async function runGhost(tabId, platform, me, n) {
         session.ghost.postsTotal = codes.length;
         if (listRes.notes && listRes.notes.length) session.notes = session.notes.concat(listRes.notes);
         if (codes.length === 0) throw new Error('글이 없어 유령 팔로워를 찾을 수 없습니다.');
-        await collectGhostPosts(session, codes, engaged);
+        postsFailed = await collectGhostPosts(session, codes, engaged);
         postsRead = session.ghost.postsRead;
       }
     }
 
     if (session.status === 'stopped') return;
+
+    // M4: 실패 비율이 높으면(30% 이상) 결과를 저장하지 않고 오류로 끝냅니다. 일부 실패는 안내만 남깁니다.
+    if (postsRead > 0 && postsFailed / postsRead >= 0.3) {
+      throw new Error('글 ' + postsRead + '개 중 ' + postsFailed + '개를 읽지 못해(실패율 ' +
+        Math.round((postsFailed / postsRead) * 100) + '%) 결과를 저장하지 않았습니다. 잠시 뒤 다시 시도해 주세요.');
+    }
+    if (postsFailed > 0) {
+      session.notes = session.notes.concat([postsFailed + '개 글은 읽지 못했습니다.']);
+    }
 
     const g = computeGhost(me, followers, engaged);
     const payload = {
@@ -571,7 +631,7 @@ async function runGhost(tabId, platform, me, n) {
       me: me,
       ownerId: session.ownerId || '',
       at: new Date().toISOString(),
-      posts: postsRead,
+      posts: Math.max(0, Math.min(postsN, Math.round(postsRead) || 0)),
       counts: { followers: followers.length, engaged: g.engagedCount, ghosts: g.ghosts.length },
       ghosts: g.ghosts,
       top: g.top,
@@ -717,13 +777,15 @@ async function finalize(isError) {
 // 한 명 언팔 — 사용자가 팝업에서 직접 누른 계정만. 계정 보호를 위해 간격·하루 상한을 둡니다.
 // ---------------------------------------------------------------------------
 const UNFOLLOW_GAP_MS = 20000;   // 다음 언팔까지 최소 20초
-const UNFOLLOW_DAILY_MAX = 30;   // 플랫폼별 하루 30명
+const UNFOLLOW_DAILY_MAX = 30;   // 플랫폼별 최근 24시간 30명
+const UNFOLLOW_WINDOW_MS = 24 * 60 * 60 * 1000;
 const UNF_PREFIX = 'unf:';
 let unfollowBusy = false;
 
-function todayKey() {
-  const d = new Date();
-  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+/** M6: 달력상의 "오늘"이 아니라 최근 24시간 사이의 시각만 남깁니다(자정 경계·시계 변경으로 상한을 넘기지 못하도록). */
+function pruneWindow(times) {
+  const cutoff = Date.now() - UNFOLLOW_WINDOW_MS;
+  return (Array.isArray(times) ? times : []).filter((t) => typeof t === 'number' && t > cutoff);
 }
 
 async function navigateTab(tabId, url) {
@@ -754,22 +816,28 @@ async function unfollowLocked(msg) {
 
   const key = UNF_PREFIX + platform;
   const stored = (await new Promise((resolve) => chrome.storage.local.get([key, RESULT_PREFIX + platform], resolve))) || {};
-  const day = todayKey();
-  const rec = stored[key] && stored[key].day === day ? stored[key] : { day: day, count: 0, last: (stored[key] && stored[key].last) || 0 };
   const result = stored[RESULT_PREFIX + platform];
   if (!result) return { ok: false, error: '스캔 결과가 없습니다. 먼저 스캔해 주세요.' };
   const following = CMP.toAccountList(result.following);
   const target = following.find((a) => a.u.toLowerCase() === String(acc.u).toLowerCase());
   if (!target) return { ok: false, error: '@' + acc.u + ' 은(는) 팔로잉 목록에 없습니다.' };
 
-  const wait = rec.last + UNFOLLOW_GAP_MS - Date.now();
+  const times = pruneWindow(stored[key] && stored[key].times);
+  const last = times.length ? Math.max.apply(null, times) : 0;
+  const wait = last + UNFOLLOW_GAP_MS - Date.now();
   if (wait > 0) return { ok: false, waitSec: Math.ceil(wait / 1000), error: '계정 보호를 위해 ' + Math.ceil(wait / 1000) + '초 뒤에 다시 눌러 주세요.' };
-  if (rec.count >= UNFOLLOW_DAILY_MAX) return { ok: false, error: '오늘은 ' + UNFOLLOW_DAILY_MAX + '명까지만 언팔할 수 있습니다(계정 보호). 내일 다시 해 주세요.' };
+  if (times.length >= UNFOLLOW_DAILY_MAX) return { ok: false, error: '최근 24시간 동안 ' + UNFOLLOW_DAILY_MAX + '명까지만 언팔할 수 있습니다(계정 보호). 잠시 뒤 다시 해 주세요.' };
 
   const tab = msg.tabId ? await getTab(msg.tabId) : null;
   if (!tab || U.detectPlatformFromUrl(tab.url || '') !== platform) {
     return { ok: false, error: (U.PLATFORMS[platform] || {}).label + ' 탭에서 팝업을 열고 눌러 주세요.' };
   }
+
+  // M6: 실제 클릭/요청을 보내기 전에 먼저 횟수(시각)를 기록합니다. 그 뒤로는 무엇이 일어나든
+  // (서비스 워커가 중간에 끊기는 경우까지 포함) 계정 보호 상한이 그대로 적용되도록 합니다.
+  times.push(Date.now());
+  await setLocal({ [key]: { times: times } });
+  const left = Math.max(0, UNFOLLOW_DAILY_MAX - times.length);
 
   try {
     // X·인스타는 그 사람 프로필의 버튼을 누르는 방식이라 먼저 프로필로 이동합니다.
@@ -779,20 +847,23 @@ async function unfollowLocked(msg) {
       world: 'MAIN',
       files: ['lib/util.js', 'platforms/' + platform + '.js', 'content/dom.js']
     });
-    const out = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: 'MAIN',
-      func: async (p, a, me, owner) => {
-        const P = (window.__SUR_PLATFORMS__ || {})[p];
-        if (!P || typeof P.unfollow !== 'function') return { ok: false, error: '이 플랫폼은 언팔을 지원하지 않습니다.' };
-        try { return await P.unfollow(a, me, owner); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
-      },
-      args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me, result.ownerId || '']
-    });
-    const res = (out && out[0] && out[0].result) || { ok: false, error: '응답이 없습니다.' };
-    // 실패해도 요청은 나갔을 수 있으므로 간격은 지킵니다.
-    rec.last = Date.now();
-    if (res.ok || res.attempted) rec.count += 1;
+    let res;
+    try {
+      const out = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: async (p, a, me, owner) => {
+          const P = (window.__SUR_PLATFORMS__ || {})[p];
+          if (!P || typeof P.unfollow !== 'function') return { ok: false, error: '이 플랫폼은 언팔을 지원하지 않습니다.' };
+          try { return await P.unfollow(a, me, owner); } catch (e) { return { ok: false, error: String(e && e.message ? e.message : e) }; }
+        },
+        args: [platform, { u: target.u, id: target.id || acc.id || '' }, result.me, result.ownerId || '']
+      });
+      res = (out && out[0] && out[0].result) || { ok: false, error: '응답이 없습니다.' };
+    } catch (e) {
+      // M6: 클릭을 시도하는 단계까지 간 뒤 실행 자체가 끊기면 반영됐을 가능성이 있어 attempted 로 돌립니다.
+      res = { ok: false, attempted: true, error: '언팔 요청 중 연결이 끊겼습니다. 프로필을 확인해 주세요 (' + (e && e.message ? e.message : e) + ').' };
+    }
     if (res.ok) {
       // 결과에서도 빼서 목록이 바로 맞게 보이도록 합니다. (스냅샷은 다음 스캔에서 갱신)
       result.following = following.filter((a) => a.u !== target.u);
@@ -803,11 +874,8 @@ async function unfollowLocked(msg) {
       result.mutual = cmp.mutual;
       await setLocal({ [RESULT_PREFIX + platform]: result });
     }
-    await setLocal({ [key]: rec });
-    return Object.assign({}, res, { left: UNFOLLOW_DAILY_MAX - rec.count, gapSec: UNFOLLOW_GAP_MS / 1000 });
+    return Object.assign({}, res, { left: left, gapSec: UNFOLLOW_GAP_MS / 1000 });
   } catch (e) {
-    rec.last = Date.now();
-    await setLocal({ [key]: rec });
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
 }
@@ -825,6 +893,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'start') {
+    // L8: 콘텐츠 스크립트가 늘어도 스캔을 함부로 걸지 못하도록 확장 자신(팝업)에서 온 요청만 받습니다.
+    if (!isTrustedSender(sender)) { sendResponse({ ok: false, error: '허용되지 않은 요청입니다.' }); return true; }
+    // L1: 핸들 형식을 먼저 거부합니다(그대로 URL·선택자에 들어가므로).
+    if (!validMe(msg.platform, msg.me)) { sendResponse({ ok: false, error: '계정 핸들 형식이 올바르지 않습니다.' }); return true; }
     runScan(msg.tabId, msg.platform, msg.me)
       .then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: e.message }));
@@ -849,17 +921,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'unfollow') {
+    if (!isTrustedSender(sender)) { sendResponse({ ok: false, error: '허용되지 않은 요청입니다.' }); return true; }
     unfollowOne(msg).then(sendResponse);
     return true;
   }
 
-  if (msg.type === 'clearSnapshot') {
-    const who = msg.platform + ':' + String(msg.me || '').toLowerCase();
-    chrome.storage.local.remove([SNAP_PREFIX + who, PEND_PREFIX + who, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
-    return true;
-  }
-
   if (msg.type === 'startGhost') {
+    if (!isTrustedSender(sender)) { sendResponse({ ok: false, error: '허용되지 않은 요청입니다.' }); return true; }
+    if (!validMe(msg.platform, msg.me)) { sendResponse({ ok: false, error: '계정 핸들 형식이 올바르지 않습니다.' }); return true; }
     runGhost(msg.tabId, msg.platform, msg.me, msg.n)
       .then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: e.message }));
@@ -870,6 +939,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.get([GHOST_PREFIX + msg.platform], (d) => {
       sendResponse({ result: d[GHOST_PREFIX + msg.platform] || null });
     });
+    return true;
+  }
+
+  // L7: 삭제는 이 메시지 하나로 모읍니다(옵션 페이지가 storage 를 직접 지우지 않음).
+  // 스캔/유령 찾기 중에는 거절하고, unf:(언팔 횟수)는 개인정보가 아니라 지우지 않습니다(M6).
+  if (msg.type === 'clearAll') {
+    if (!isTrustedSender(sender)) { sendResponse({ ok: false, error: '허용되지 않은 요청입니다.' }); return true; }
+    clearAllData().then(sendResponse);
     return true;
   }
 });
@@ -907,20 +984,29 @@ function cleanCodes(list) {
   return out;
 }
 
+// L2: 수집기 메시지의 종류·필드 형식을 거릅니다. (허용되지 않은 kind·비정상 타입이 그대로 쓰이지 않도록)
+const MSG_TYPES = { progress: 1, heartbeat: 1, phase: 1, note: 1, done: 1, stopped: 1, error: 1 };
+const COLLECT_KINDS = { followers: 1, following: 1, 'ghost-ig': 1, 'ghost-list': 1, 'ghost-post': 1 };
+function safeStr(v, max) { return typeof v === 'string' ? v.slice(0, max || 300) : ''; }
+function safeCount(v) { const n = Math.floor(Number(v)); return isFinite(n) && n >= 0 ? Math.min(n, 999999) : 0; }
+
 function handleCollectorMessage(msg, sender) {
   if (!session || !pending) return;
   if (!sender || !sender.tab || sender.tab.id !== session.tabId || sender.frameId !== 0) return;
+  if (!MSG_TYPES[msg.type]) return;
   const p = msg.payload || {};
   if (p.runId !== session.runId) return;
+  if (p.kind !== undefined && !COLLECT_KINDS[p.kind]) return;
 
   if (msg.type === 'progress') {
+    const count = safeCount(p.count);
     if (session.mode === 'ghost') {
       session.ghost = session.ghost || {};
-      session.ghost.postsRead = p.count;
-      session.message = '글 ' + p.count + (session.ghost.postsTarget ? '/' + session.ghost.postsTarget : '') + ' 읽는 중…';
+      session.ghost.postsRead = count;
+      session.message = '글 ' + count + (session.ghost.postsTarget ? '/' + session.ghost.postsTarget : '') + ' 읽는 중…';
     } else {
-      session.collected[p.kind] = p.count;
-      session.message = (p.kind === 'followers' ? '팔로워' : '팔로잉') + ' ' + p.count + '명 수집 중…';
+      session.collected[p.kind] = count;
+      session.message = (p.kind === 'followers' ? '팔로워' : '팔로잉') + ' ' + count + '명 수집 중…';
     }
     armIdleTimer(session, pending.kind);
     persistSession();
@@ -934,7 +1020,8 @@ function handleCollectorMessage(msg, sender) {
   }
 
   if (msg.type === 'phase') {
-    session.message = p.message || session.message;
+    const message = safeStr(p.message, 300);
+    session.message = message || session.message;
     armIdleTimer(session, pending.kind);
     persistSession();
     broadcast();
@@ -942,7 +1029,12 @@ function handleCollectorMessage(msg, sender) {
   }
 
   if (msg.type === 'note') {
-    session.notes = (session.notes || []).concat([p.message]);
+    const message = safeStr(p.message, 300);
+    if (message) {
+      session.notes = (session.notes || []).concat([message]);
+      // 세션 동안 쌓이는 notes 는 저장소에 매번 쓰이므로 상한을 둡니다(긴 실행에서 무한 증가 방지).
+      if (session.notes.length > 200) session.notes = session.notes.slice(-200);
+    }
     persistSession();
     return;
   }
@@ -953,13 +1045,15 @@ function handleCollectorMessage(msg, sender) {
     pending = null;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     const resolved = {
-      method: p.method,
-      complete: p.complete,
-      notes: Array.isArray(p.notes) ? p.notes.map(String).slice(0, 50) : []
+      method: safeStr(p.method, 20),
+      complete: !!p.complete,
+      notes: Array.isArray(p.notes) ? p.notes.map((n) => safeStr(n, 300)).slice(0, 50) : []
     };
     if (p.accounts !== undefined) resolved.accounts = cleanAccounts(p.accounts);
     if (p.codes !== undefined) resolved.codes = cleanCodes(p.codes);
-    if (typeof p.posts === 'number') resolved.posts = p.posts;
+    if (typeof p.posts === 'number') resolved.posts = safeCount(p.posts);
+    if (typeof p.failed === 'number') resolved.failed = safeCount(p.failed);
+    if (p.ok !== undefined) resolved.ok = !!p.ok;
     cur.resolve(resolved);
     return;
   }
@@ -978,7 +1072,7 @@ function handleCollectorMessage(msg, sender) {
     if (!cur) return;
     pending = null;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-    cur.reject(new Error(p.message || '수집 중 오류가 발생했습니다.'));
+    cur.reject(new Error(safeStr(p.message, 300) || '수집 중 오류가 발생했습니다.'));
   }
 }
 
@@ -995,6 +1089,22 @@ async function stopScan() {
   persistSession();
   broadcast();
   if (cur) cur.resolve({ stopped: true });
+}
+
+/** L7: 옵션의 "모두 삭제" — 스냅샷·결과·유령 결과·저장된 핸들·스캔 상태를 지웁니다.
+ *  unf:(언팔 횟수·간격)는 개인정보가 아니라 지우지 않습니다(M6). 실행 중에는 거절합니다. */
+async function clearAllData() {
+  if (session && session.status === 'running') {
+    return { ok: false, error: '스캔이 진행 중일 때는 삭제할 수 없습니다. 먼저 중단해 주세요.' };
+  }
+  const all = await new Promise((resolve) => chrome.storage.local.get(null, (d) => resolve(d || {})));
+  const keys = Object.keys(all).filter((k) =>
+    k.indexOf(SNAP_PREFIX) === 0 || k.indexOf(PEND_PREFIX) === 0 || k.indexOf(RESULT_PREFIX) === 0 ||
+    k.indexOf('me:') === 0 || k.indexOf(GHOST_PREFIX) === 0 || k === STATE_KEY);
+  await new Promise((resolve) => chrome.storage.local.remove(keys, resolve));
+  // 서비스 워커 메모리에 남아 있던 수집 배열도 비웁니다.
+  if (session) session.data = {};
+  return { ok: true, count: keys.length };
 }
 
 // 서비스 워커가 재시작되면 진행 중이던 세션은 끊긴 것으로 표시

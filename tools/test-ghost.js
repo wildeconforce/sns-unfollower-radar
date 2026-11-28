@@ -69,32 +69,37 @@
   function lastResponse() { return __bgLog.responses[__bgLog.responses.length - 1]; }
 
   // 2-1) 스캔 결과 없음 → 거절
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('스캔 결과 없음: 거절', lastResponse().ok, false);
   truthy('스캔 결과 없음: "먼저 스캔해 주세요" 안내', /먼저 스캔해 주세요/.test(lastResponse().error || ''), lastResponse());
 
   // 2-2) 부분 스캔 결과 → 거절(다른 문구)
   await setStorage({ 'result:threads': { me: 'jack.ai.lab', ownerId: 'owner1', partial: true, followers: [{ u: 'f1' }] } });
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('부분 스캔: 거절', lastResponse().ok, false);
   truthy('부분 스캔: "끝까지 완료되지" 안내', /끝까지 완료되지/.test(lastResponse().error || ''), lastResponse());
 
-  // 로그인 계정 확인(assertSameLogin): 스캔 때 ownerId 와 같은 계정으로 응답
-  __bgLog.funcResult = function () { return 'owner1'; };
+  // 로그인 계정 확인: assertSameLogin(1개 인자)은 핸들 문자열로, probeCounts(2개 인자, runScan 배타
+  // 테스트에서 쓰임)는 확인된 로그인 객체로 응답해야 두 호출 모두 통과합니다.
+  __bgLog.funcResult = function (params) {
+    const args = (params && params.args) || [];
+    if (args.length >= 2) return { owner: 'owner1', verified: true, followers: null, following: null };
+    return 'owner1';
+  };
 
   // 2-3) n 범위 clamp (6~30)
   var followersT = [{ u: 'f1' }, { u: 'f2' }, { u: 'f3' }, { u: 'f4' }];
   await setStorage({ 'result:threads': { me: 'jack.ai.lab', ownerId: 'owner1', partial: false, complete: { followers: true }, followers: followersT } });
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 999 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 999 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('n 상한 clamp(999→30)', lastState().ghost.postsTarget, 30);
-  __bgLog.onMessage({ type: 'stop' }, {}, function () {});
+  __bgLog.onMessage({ type: 'stop' }, __TRUSTED_SENDER__, function () {});
   await tick(20);
 
   // 2-4) 정상 흐름(스레드): 글 3개 → 각 글 반응자 → 집계 (설정 n=6, 실제 글은 3개뿐 → 있는 만큼만)
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 6 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 6 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('유령 찾기: 모드 ghost', lastState().mode, 'ghost');
   var runId = lastState().runId;
@@ -126,27 +131,27 @@
   }
 
   // 2-5) 스캔 중에는 유령 찾기 거절 (session 공유 → 상호 배타)
-  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
+  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, __TRUSTED_SENDER__, function () {});
   await tick(20);
   eq('스캔 시작됨(배타 확인용)', lastState().status, 'running');
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('스캔 진행 중에는 유령 찾기 거절', lastResponse().ok, false);
-  __bgLog.onMessage({ type: 'stop' }, {}, function () {});
+  __bgLog.onMessage({ type: 'stop' }, __TRUSTED_SENDER__, function () {});
   await tick(20);
 
   // 2-6) 중단: 글 목록 받기 전에 중단하면 저장 갱신 없음
   var before = JSON.stringify(__bgLog.storage['ghost:threads']);
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, {}, function () {});
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 10 }, __TRUSTED_SENDER__, function () {});
   await tick(20);
-  __bgLog.onMessage({ type: 'stop' }, {}, function () {});
+  __bgLog.onMessage({ type: 'stop' }, __TRUSTED_SENDER__, function () {});
   await tick(20);
   eq('중단 상태', lastState().status, 'stopped');
   eq('중단 시 유령 결과 갱신 없음', JSON.stringify(__bgLog.storage['ghost:threads']), before);
 
   // 2-7) 스캔 때와 다른 계정으로 로그인돼 있으면 거절
   __bgLog.funcResult = function () { return 'someone_else'; };
-  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 6 }, {}, function (res) { __bgLog.responses.push(res); });
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 6 }, __TRUSTED_SENDER__, function (res) { __bgLog.responses.push(res); });
   await tick(20);
   eq('다른 계정 로그인 → 오류', lastState().status, 'error');
   truthy('다른 계정 안내 문구', /로그인된 계정이 다르/.test(lastState().error || ''), lastState());

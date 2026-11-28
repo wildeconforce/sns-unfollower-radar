@@ -21,20 +21,26 @@ const X_FOLLOWING = X_FOLLOWERS.slice(0, 20).concat(mk('g', 10));   // 맞팔 20
 
 // 목 페이지 동작을 바꾸는 스위치
 // profile: null 이면 목록 길이대로 프로필 숫자를 보여 주고, 'none' 이면 숫자를 숨깁니다(읽기 실패 상황).
-const mock = { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 0, stallMs: 0, profile: null };
+// staleConfirmSheet: true 면 페이지에 confirmationSheetConfirm 버튼이 이미 떠 있는 상태로 시작합니다(M2 테스트용).
+const mock = { followers: X_FOLLOWERS, following: X_FOLLOWING, stallAt: 0, stallMs: 0, profile: null, staleConfirmSheet: false };
 
 // 남의 프로필: 헤더의 "팔로잉" 버튼 → 확인 창 → "팔로우" 버튼으로 바뀜. 아래 추천 칸에도 팔로우 버튼이 있음.
+// M2: 언팔 버튼의 aria-label 에 대상 핸들을 넣고, 확인 창 문구에도 "언팔로우"가 들어가도록 합니다.
 function xOtherProfile(handle) {
+  const stale = mock.staleConfirmSheet
+    ? `<button data-testid="confirmationSheetConfirm" id="stale">차단하기 확인(다른 동작에서 먼저 열린 창)</button>`
+    : '';
   return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
   <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
   <div data-testid="primaryColumn">
-    <div data-testid="placementTracking"><button data-testid="777-unfollow" id="hb">팔로잉</button></div>
+    <div data-testid="placementTracking"><button data-testid="777-unfollow" id="hb" aria-label="Following @${handle}">팔로잉</button></div>
     <div data-testid="UserCell"><button data-testid="888-follow">팔로우</button></div>
   </div>
+  ${stale}
   <script>
     window.__unfollowed = 0;
     document.getElementById('hb').onclick = function () {
-      var c = document.createElement('button'); c.setAttribute('data-testid', 'confirmationSheetConfirm'); c.textContent = '언팔로우';
+      var c = document.createElement('button'); c.setAttribute('data-testid', 'confirmationSheetConfirm'); c.textContent = '@${handle} 언팔로우';
       c.onclick = function () {
         window.__unfollowed++;
         var b = document.getElementById('hb'); b.setAttribute('data-testid', '777-follow'); b.textContent = '팔로우'; c.remove();
@@ -53,7 +59,14 @@ const X_MY_POSTS = {
 };
 
 function xProfile() {
-  if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
+  // profile:'none' 은 "팔로워/팔로잉 수를 못 읽음"만 흉내 냅니다. 실제 X 처럼 좌측 내비(로그인 계정 확인용)는
+  // 그대로 늦게 그려집니다 — 이것까지 지우면 로그인 계정 확인(H2)도 실패해 다음 스캔까지 영향을 줍니다.
+  if (mock.profile === 'none') {
+    return `<!doctype html><html><body><main>profile</main>
+    <script>
+      setTimeout(function () { var a = document.createElement('a'); a.setAttribute('data-testid', 'AppTabBar_Profile_Link'); a.href = '/testme'; a.textContent = 'me'; document.body.appendChild(a); }, 1500);
+    </script></body></html>`;
+  }
   const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
   const tweets = Object.keys(X_MY_POSTS).map((id) =>
     `<article data-testid="tweet"><a href="/testme/status/${id}"><time datetime="2026-01-01T00:00:00Z">1h</time></a></article>`
@@ -202,6 +215,11 @@ const IG_COMMENTS = {
 };
 const IG_CHILD_COMMENTS = { '502': ['if004'] };
 
+// H3 테스트용: true 면 좋아요·댓글 API 를 전부 403 으로 막습니다(차단 상황 흉내).
+// M4 테스트용: 이 집합에 든 글 코드는 미디어 id 를 못 읽은 것으로 흉내 냅니다(실패한 글로 집계되는지 확인).
+let igBlocked = false;
+let igForceMissingMedia = new Set();
+
 function igProfile() {
   return `<!doctype html><html><body><main>
   <a href="/testme/p/CODE1/">post1</a>
@@ -211,6 +229,7 @@ function igProfile() {
 }
 
 function igPostHtml(code) {
+  if (igForceMissingMedia.has(code)) return '<!doctype html><html><body>no media id here</body></html>';
   const id = IG_MEDIA_ID[code] || '0';
   return `<!doctype html><html><head><meta property="al:ios:url" content="instagram://media?id=${id}"></head><body>post ${code}</body></html>`;
 }
@@ -248,11 +267,18 @@ function igChildCommentsJson(pk) {
     if (/^\/g\d{3}$/.test(p)) return route.fulfill({ contentType: HTML, body: xOtherProfile(p.slice(1)) });
     if ((m = /^\/testme\/status\/(\d+)\/likes$/.exec(p))) return route.fulfill({ contentType: HTML, body: xLikesPage(m[1]) });
     if ((m = /^\/testme\/status\/(\d+)$/.exec(p))) return route.fulfill({ contentType: HTML, body: xStatusDetail(m[1]) });
-    return route.fulfill({ contentType: HTML, body: '<html><body>x</body></html>' });
+    // 실제 X 처럼 좌측 내비(로그인 계정 확인용)는 어떤 경로를 보고 있어도 그려집니다 — 그래야
+    // "입력 핸들과 로그인 계정이 다름"(H2) 을 로그인 계정 자체를 못 읽는 상황과 구분해 테스트할 수 있습니다.
+    return route.fulfill({ contentType: HTML, body: '<html><body><a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>x</body></html>' });
   });
   await ctx.route('https://www.threads.com/**', (route) => {
     const p = new URL(route.request().url()).pathname;
     let m;
+    // H2: 로그인 계정 확인용 users/{uid}/info 는 실제로 동작한다고 보고 성공시킵니다(실계정 확인 필요).
+    // 그 아래 친구관계(목록) API 는 500 으로 막아 화면(DOM) 수집으로 전환되는지 봅니다.
+    if ((m = /^\/api\/v1\/users\/(\d+)\/info\/$/.exec(p))) {
+      return route.fulfill({ contentType: 'application/json; charset=utf-8', body: JSON.stringify({ user: { username: 'testme', pk: m[1] } }) });
+    }
     if (p.indexOf('/api/') === 0) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'no' });
     if ((m = /^\/@testme\/post\/([A-Za-z0-9_-]+)$/.exec(p))) return route.fulfill({ contentType: HTML, body: threadsPostDetail(m[1]) });
     return route.fulfill({ contentType: HTML, body: threadsPage() });
@@ -263,6 +289,8 @@ function igChildCommentsJson(pk) {
     let m;
     if (p === '/testme/') return route.fulfill({ contentType: HTML, body: igProfile() });
     if ((m = /^\/(?:p|reel)\/([A-Za-z0-9_-]+)\/$/.exec(p))) return route.fulfill({ contentType: HTML, body: igPostHtml(m[1]) });
+    // H3: igBlocked 이면 좋아요·댓글 요청을 전부 403 으로 막아 "연속 실패 중단"을 재현합니다.
+    if (igBlocked && /^\/api\/v1\/media\//.test(p)) return route.fulfill({ status: 403, contentType: 'text/plain', body: 'blocked' });
     if ((m = /^\/api\/v1\/media\/(\d+)\/likers\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igLikersJson(m[1])) });
     if ((m = /^\/api\/v1\/media\/(\d+)\/comments\/(\d+)\/child_comments\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igChildCommentsJson(m[2])) });
     if ((m = /^\/api\/v1\/media\/(\d+)\/comments\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igCommentsJson(m[1])) });
@@ -353,6 +381,13 @@ function igChildCommentsJson(pk) {
   r = await scan(x, 'x', 'testme', 'X-9 끝까지 수집');
   ok('완료로 복귀', r.result.partial === false && r.result.counts.followers === 40, { partial: r.result.partial, counts: r.result.counts });
 
+  // ------------------------------------------------------------------ H2: 로그인 계정과 입력 핸들이 다르면 거절
+  const rMismatch = await scan(x, 'x', 'not_testme', 'X-10 H2 로그인 계정과 다른 핸들로 스캔');
+  ok('H2: 로그인 계정(@testme)과 다른 핸들로 스캔 시도 → 오류', rMismatch.state.status === 'error' &&
+    /로그인된 계정/.test(rMismatch.state.error || ''), rMismatch.state);
+  ok('H2: 결과 저장은 건드리지 않음(기존 40명 유지)', rMismatch.result && rMismatch.result.counts.followers === 40,
+    rMismatch.result && rMismatch.result.counts);
+
   // ------------------------------------------------------------------ 한 명 언팔 (X: 프로필 버튼)
   const unfollow = (u) => ctl.evaluate(async ({ u }) => {
     const tabs = await chrome.tabs.query({});
@@ -379,6 +414,23 @@ function igChildCommentsJson(pk) {
   const oks = both.filter((b) => b.res.ok).length;
   ok('동시 호출은 하나만 통과', oks === 1 && both.some((b) => /처리하는 중/.test(b.res.error || '')), both.map((b) => b.res));
 
+  // ------------------------------------------------------------------ M2: 이미 열려 있는 확인 창(예: 차단 확인)을 대신 누르지 않음
+  await ctl.evaluate(() => chrome.storage.local.remove(['unf:x']));
+  Object.assign(mock, { staleConfirmSheet: true });
+  const uStale = await unfollow('g005');
+  console.log('\n[M2] ' + JSON.stringify(uStale.res));
+  ok('M2: 다른 확인 창이 이미 열려 있으면 중단', uStale.res.ok === false && /확인 창이 이미/.test(uStale.res.error || ''), uStale.res);
+  ok('M2: 언팔 버튼을 누르지 않음(__unfollowed=0)', (await x.evaluate(() => window.__unfollowed)) === 0,
+    await x.evaluate(() => window.__unfollowed));
+  Object.assign(mock, { staleConfirmSheet: false });
+
+  // ------------------------------------------------------------------ H1: 스캔한 계정과 다른 핸들로 유령 찾기 시도 → 거절
+  // (session 을 만들기도 전에 거절하므로 getState 가 아니라 sendMessage 의 직접 응답을 봅니다)
+  const ghostMismatch = await ghostScan(x, 'x', 'not_testme', 12, 'X H1 유령 핸들 불일치');
+  ok('H1: 스캔 계정(@testme)과 다른 핸들로 유령 찾기 시도 → 즉시 거절', ghostMismatch.res.ok === false &&
+    /스캔한 계정/.test(ghostMismatch.res.error || ''), ghostMismatch.res);
+  ok('H1: 핸들 불일치 시 유령 결과 저장 없음', !ghostMismatch.ghost, ghostMismatch.ghost);
+
   // ------------------------------------------------------------------ 유령 팔로워 (X: 좋아요 페이지 + 글 상세 답글)
   const gx = await ghostScan(x, 'x', 'testme', 12, 'X 유령 팔로워 찾기');
   ok('유령 찾기 완료', gx.state.status === 'done', gx.state);
@@ -390,6 +442,18 @@ function igChildCommentsJson(pk) {
     ok('반응 없는 f010 은 유령 목록에 있음', gx.ghost.ghosts.some((a) => a.u === 'f010'));
     ok('내 핸들(testme)은 어디에도 없음', !gx.ghost.ghosts.concat(gx.ghost.top).some((a) => a.u === 'testme'));
   }
+
+  // ------------------------------------------------------------------ M6: "모두 삭제" 뒤에도 언팔 횟수·간격(unf:)은 남음
+  const beforeClear = await ctl.evaluate(() => chrome.storage.local.get(['unf:x', 'result:x']));
+  ok('M6 사전 확인: 삭제 전 언팔 기록 있음', !!beforeClear['unf:x'] && beforeClear['unf:x'].times.length > 0, beforeClear['unf:x']);
+  const clearRes = await ctl.evaluate(() => new Promise((r) => chrome.runtime.sendMessage({ type: 'clearAll' }, r)));
+  const afterClear = await ctl.evaluate(() => chrome.storage.local.get(['unf:x', 'result:x', 'snap:x:testme']));
+  ok('M6: clearAll 성공', clearRes.ok === true, clearRes);
+  ok('M6: 언팔 횟수·간격(unf:x)은 삭제 후에도 남음', JSON.stringify(afterClear['unf:x']) === JSON.stringify(beforeClear['unf:x']),
+    { before: beforeClear['unf:x'], after: afterClear['unf:x'] });
+  ok('M6: 스캔 결과(result:x)는 삭제됨', afterClear['result:x'] === undefined, afterClear['result:x']);
+  ok('M6: 스냅샷도 삭제됨', afterClear['snap:x:testme'] === undefined, afterClear['snap:x:testme']);
+
   await x.close();
 
   // ------------------------------------------------------------------ Threads (API 500 → 화면 수집)
@@ -445,6 +509,29 @@ function igChildCommentsJson(pk) {
     ok('IG 대댓글 작성자(if004)도 반응자로 집계되어 유령이 아님', !gi.ghost.ghosts.some((a) => a.u === 'if004'), gi.ghost.ghosts);
     ok('IG 반응 없는 if009 는 유령 목록에 있음', gi.ghost.ghosts.some((a) => a.u === 'if009'));
   }
+
+  // ------------------------------------------------------------------ M4: 실패율 30% 이상이면 유령 결과를 저장하지 않음
+  const ghostBefore = (await ctl.evaluate(() => chrome.storage.local.get(['ghost:instagram'])))['ghost:instagram'];
+  igForceMissingMedia = new Set(['CODE1', 'CODE2']); // 글 3개 중 2개(67%) 를 "글 번호를 못 읽음"으로 흉내
+  const giFail = await ghostScan(ig, 'instagram', 'testme', 12, 'IG M4 실패율 높음');
+  console.log('\n[M4] ' + JSON.stringify(giFail.state.error));
+  ok('M4: 실패율 30% 이상이면 오류로 끝남', giFail.state.status === 'error' && /읽지 못해/.test(giFail.state.error || ''), giFail.state);
+  const ghostAfter = (await ctl.evaluate(() => chrome.storage.local.get(['ghost:instagram'])))['ghost:instagram'];
+  ok('M4: 실패한 결과는 저장하지 않음(이전 결과 유지)', JSON.stringify(ghostAfter) === JSON.stringify(ghostBefore),
+    { before: ghostBefore, after: ghostAfter });
+  igForceMissingMedia = new Set();
+
+  // ------------------------------------------------------------------ H3: 연속으로 차단(403) 응답을 받으면 전체 중단
+  igBlocked = true;
+  const giBlocked = await ghostScan(ig, 'instagram', 'testme', 12, 'IG H3 연속 실패(차단) 중단');
+  console.log('\n[H3] ' + JSON.stringify(giBlocked.state.error));
+  ok('H3: 연속 차단 응답이면 오류로 중단', giBlocked.state.status === 'error' &&
+    /차단 가능성|읽지 못해/.test(giBlocked.state.error || ''), giBlocked.state);
+  const ghostAfterBlocked = (await ctl.evaluate(() => chrome.storage.local.get(['ghost:instagram'])))['ghost:instagram'];
+  ok('H3: 차단 중단 후에도 이전 결과 유지', JSON.stringify(ghostAfterBlocked) === JSON.stringify(ghostBefore),
+    { before: ghostBefore, after: ghostAfterBlocked });
+  igBlocked = false;
+
   await ig.close();
 
   await ctx.close();

@@ -51,6 +51,7 @@
     ghostProgressText: $('ghostProgressText'),
     ghostResult: $('ghostResult'),
     ghostSummary: $('ghostSummary'),
+    ghostNotes: $('ghostNotes'),
     ghostList: $('ghostList')
   };
 
@@ -342,6 +343,15 @@
     el.ghostSummary.textContent = '최근 ' + U.formatNumber(g.posts || 0) + '개 글 기준 · 팔로워 ' +
       U.formatNumber(followersN) + '명 중 반응 0회 ' + U.formatNumber(ghostsN) + '명(' + pct + '%)';
     renderGhostList();
+    renderGhostNotes();
+  }
+
+  // M4: 유령 찾기 중 남은 안내(예: "N개 글은 읽지 못했습니다")를 최대 5개까지 보여 줍니다.
+  function renderGhostNotes() {
+    const notes = (state.ghost && Array.isArray(state.ghost.notes)) ? state.ghost.notes : [];
+    const shown = notes.slice(0, 5);
+    el.ghostNotes.hidden = shown.length === 0;
+    el.ghostNotes.textContent = shown.length ? ('⚠ ' + shown.join(' · ')) : '';
   }
 
   function currentGhostAccounts() {
@@ -532,14 +542,20 @@
     btn.textContent = '언팔';
     btn.title = '@' + acc.u + ' 언팔로우';
     let armed = null;
+    let armedAt = 0;
     btn.addEventListener('click', async () => {
       if (btn.disabled) return;
       if (!armed) {
+        armedAt = Date.now();
         btn.textContent = '정말?';
         btn.classList.add('armed');
+        // M3: 버튼이 좁아 "정말?" 에는 핸들을 못 넣으니 알림으로 대상을 보여 줍니다.
+        showNotice('@' + acc.u + ' 언팔로우 할까요? 다시 누르면 실행됩니다.', '');
         armed = setTimeout(() => { armed = null; btn.textContent = '언팔'; btn.classList.remove('armed'); }, 4000);
         return;
       }
+      // M3: 무장 직후(600ms 안)의 두 번째 클릭은 더블클릭으로 보고 무시합니다.
+      if (Date.now() - armedAt < 600) return;
       clearTimeout(armed);
       armed = null;
       btn.disabled = true;
@@ -612,8 +628,8 @@
     };
     const hash = window.LZ.compressToJSON(payload);
     let base = (state.settings.reportUrl || '').trim().replace(/#.*$/, '');
-    // 설정이 비었거나 잘못된 주소면 기본 리포트 주소로 대체 (빈 주소로 탭을 열지 않도록)
-    if (!/^https?:\/\//i.test(base) || /^https?:\/\/(www\.)?wildeconforce\.kr\//i.test(base)) base = DEFAULT_REPORT_URL;
+    // L6: https 가 아니거나(설정이 비었거나 잘못됨) 예전 죽은 도메인이면 기본 리포트 주소로 대체합니다.
+    if (!/^https:\/\//i.test(base) || /^https:\/\/(www\.)?wildeconforce\.kr\//i.test(base)) base = DEFAULT_REPORT_URL;
     return { url: base + '#report=' + hash, length: hash.length };
   }
 

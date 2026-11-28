@@ -56,16 +56,21 @@
      */
     profileCounts: async function (me) {
       var U = root.SURUtil;
-      var out = { followers: null, following: null };
+      var out = { followers: null, following: null, verified: false };
       var uid = U.readCookie('ds_user_id');
       var info = await profileInfo(me);
       // 프로필 주인과 로그인 계정이 다르면 목록 API 는 로그인 계정의 목록을 돌려줍니다 → 스캔하면 안 됩니다.
-      if (info.id && uid && info.id !== String(uid)) out.mismatch = true;
+      if (info.id && uid) {
+        out.verified = true;
+        if (info.id !== String(uid)) out.mismatch = true;
+      }
       // API 로 확인하지 못하면 화면으로: 남의 프로필이면 헤더에 "팔로우/메시지 보내기"만 있고 "프로필 편집"이 없습니다.
-      if (!info.id) {
+      // (H2) 이 수단으로도 'own'/'other' 둘 다 판단 못 하면 verified 는 false 로 남아 호출 쪽(runScan)이 중단합니다.
+      if (!out.verified) {
         for (var w = 0; w < 20; w++) {
           var own = headerOwnership();
-          if (own === 'other') out.mismatch = true;
+          if (own === 'other') { out.mismatch = true; out.verified = true; }
+          else if (own === 'own') { out.verified = true; }
           if (own) break;
           await U.sleep(250);
         }
@@ -172,8 +177,8 @@
       var U = root.SURUtil;
       var uid = P.loginId();
       if (!uid || !owner || String(uid) !== String(owner)) return { ok: false, error: '스캔할 때와 지금 로그인된 계정이 다르거나 확인할 수 없습니다. 다시 스캔한 뒤 시도해 주세요.' };
-      // 언팔 요청 주소(api/v1 destroy, web/friendships)는 웹 세션에서 HTML 을 돌려줘 막혀 있습니다(11-28 실계정 확인).
-      // 그래서 그 사람 프로필의 "팔로잉" → "팔로우 취소" 를 사람처럼 누릅니다. 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
+      // 언팔 요청 주소(api/v1 destroy, web/friendships)는 웹 세션에서 호출하면 CSRF 등으로 거절당합니다(11-28 실계정 확인).
+      // 그래서 그 사람 프로필의 "팔로잉" → "팔로우 취소" 화면 버튼을 그대로 누릅니다. 백그라운드가 탭을 그 프로필로 옮긴 뒤 부릅니다.
       var D = root.SURDOM;
       if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
         return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
@@ -203,8 +208,9 @@
       if (!btn) return { ok: false, error: '@' + acc.u + ' 프로필에서 팔로잉 버튼을 찾지 못했습니다.' };
       if (FOLLOW[text(btn)]) return { ok: true, already: true };
       btn.click();
+      // 여기부터는 이미 "팔로잉" 메뉴를 열었으므로(헤더 클릭) 실패해도 attempted 로 돌립니다(M6).
       var item = await D.waitFor(function () { return dialogButton(UNFOLLOW); }, 5000, 200);
-      if (!item) return { ok: false, error: '팔로우 취소 메뉴가 뜨지 않았습니다.' };
+      if (!item) return { ok: false, attempted: true, error: '팔로우 취소 메뉴가 뜨지 않았습니다.' };
       item.click();
       // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
       // 비공개 계정은 한 번 더 확인을 묻습니다.
@@ -252,19 +258,68 @@
     ghostCollect: async function (n, ctx) {
       var D = root.SURDOM;
       var me = String(ctx.me || '').toLowerCase();
+      var myId = ctx.readCookie('ds_user_id') || '';
       var notes = [];
 
-      // 1) 그리드에서 최근 글 코드 모으기. 핸들이 붙은 /<handle>/p/CODE/ 와 /p/CODE/ 모두 대비.
+      // H3: 실행 전체의 요청 예산과 "연속 실패(차단 추정)" 감시. 둘 중 하나라도 걸리면 전체를 중단합니다.
+      var REQUEST_BUDGET = 300;
+      var requestsUsed = 0;
+      var consecutiveFailures = 0;
+      function isBlockedLike(e) {
+        var msg = String(e && e.message ? e.message : e || '');
+        return /^HTTP (401|403|429)\b/.test(msg) || msg.indexOf('JSON 파싱 실패') !== -1;
+      }
+      function budgetError() {
+        var e = new Error('이번 실행의 요청 한도(' + REQUEST_BUDGET + '건)를 넘어 중단합니다.');
+        e.fatal = true;
+        return e;
+      }
+      function blockedError() {
+        var e = new Error('인스타그램이 요청을 두 번 연속 거절했습니다(차단 가능성). 잠시 뒤 다시 시도해 주세요.');
+        e.fatal = true;
+        return e;
+      }
+      async function guardedFetchJson(url, opts) {
+        if (requestsUsed >= REQUEST_BUDGET) throw budgetError();
+        requestsUsed++;
+        try {
+          var json = await ctx.fetchJson(url, opts);
+          consecutiveFailures = 0;
+          return json;
+        } catch (e) {
+          if (isBlockedLike(e)) {
+            consecutiveFailures++;
+            if (consecutiveFailures >= 2) throw blockedError();
+          }
+          throw e;
+        }
+      }
+      async function guardedFetchHtml(url) {
+        if (requestsUsed >= REQUEST_BUDGET) throw budgetError();
+        requestsUsed++;
+        var res = await fetch(url, { credentials: 'include' });
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          consecutiveFailures++;
+          if (consecutiveFailures >= 2) throw blockedError();
+          throw new Error('HTTP ' + res.status);
+        }
+        consecutiveFailures = 0;
+        return res.text();
+      }
+
+      // 1) 그리드에서 최근 글 코드 모으기. L3: 내 글 링크(/(<me>/)?(p|reel)/CODE)만, main 안에서만 찾습니다.
       var codes = [];
       var kindByCode = Object.create(null);
+      var postLinkRe = new RegExp('^/(?:' + escapeRegExp(me) + '/)?(p|reel)/([A-Za-z0-9_-]+)/?$', 'i');
       // ponytail: 바로 다음이 await 문이라 function 선언식 대신 함수 표현식으로 둡니다
       // (quickjs 테스트 러너가 "선언식 함수 바로 뒤 await 문" 조합에서 구문 오류를 내는 버그가 있음).
       var collectPosts = function () {
         var out = [];
-        var links = document.querySelectorAll('a[href]');
+        var scope = document.querySelector('main') || document;
+        var links = scope.querySelectorAll('a[href]');
         for (var i = 0; i < links.length; i++) {
           var href = links[i].getAttribute('href') || '';
-          var m = /^\/(?:[A-Za-z0-9._]+\/)?(p|reel)\/([A-Za-z0-9_-]+)\/?$/.exec(href);
+          var m = postLinkRe.exec(href);
           if (!m) continue;
           out.push({ u: m[2], n: m[1] });
         }
@@ -292,30 +347,49 @@
       var headers = { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf };
       var postCount = Object.create(null); // handle(소문자) -> {n, c}
       var postsRead = 0;
+      var postsFailed = 0;
+      var CHILD_COMMENT_CAP = 20; // H3: 글 하나당 대댓글(child_comments) 요청 상한
 
       for (var p = 0; p < codes.length; p++) {
         if (ctx.shouldStop()) throw new Error('STOPPED');
         var code = codes[p];
         var slug = kindByCode[code] === 'reel' ? 'reel' : 'p';
         var reactors = Object.create(null); // 이번 글의 반응자 (handle -> name)
+        var likersOk = false;
+        var commentsOk = false;
+        var childRequestsThisPost = 0;
+        var mediaId = null; // try 가 중간에 실패해도 이전 글의 값이 남지 않도록 매번 초기화합니다.
 
         try {
-          var html = await (await fetch('/' + slug + '/' + code + '/', { credentials: 'include' })).text();
+          var html = await guardedFetchHtml('/' + slug + '/' + code + '/');
           var idm = /al:ios:url"\s+content="instagram:\/\/media\?id=(\d+)"/.exec(html) ||
             /"media_id"\s*:\s*"(\d+)"/.exec(html);
-          var mediaId = idm ? idm[1] : null;
+          mediaId = idm ? idm[1] : null;
           if (!mediaId) {
             notes.push('글 ' + code + ': 글 번호를 읽지 못해 건너뜁니다.');
+          } else if ((function () {
+            // H1: 가능하면(추측 기반 신호라 실패가 흔할 수 있음) 글 주인이 로그인 계정과 같은지 확인합니다.
+            // 못 찾으면 조용히 건너뛰고, 확인됐는데 다르면 이 글은 수집하지 않습니다.
+            var ownerM = /"owner"\s*:\s*\{\s*"id"\s*:\s*"(\d+)"/.exec(html) || /"user"\s*:\s*\{\s*"pk"\s*:\s*"(\d+)"/.exec(html);
+            if (ownerM && myId && String(ownerM[1]) !== String(myId)) {
+              notes.push('글 ' + code + ': 글 주인이 로그인 계정과 달라 건너뜁니다.');
+              return true;
+            }
+            return false;
+          })()) {
+            // 글 주인 불일치로 건너뜀 — 위에서 이미 note 를 남김
           } else {
             try {
-              var likersJson = await ctx.fetchJson(ORIGIN + '/api/v1/media/' + mediaId + '/likers/', { headers: headers, retries: 1 });
+              var likersJson = await guardedFetchJson(ORIGIN + '/api/v1/media/' + mediaId + '/likers/', { headers: headers, retries: 1 });
               (likersJson.users || []).forEach(function (u) {
                 if (!u || !u.username) return;
                 var h = String(u.username).toLowerCase();
                 if (h === me) return;
                 reactors[h] = u.full_name || '';
               });
+              likersOk = true;
             } catch (e) {
+              if (e && e.fatal) throw e;
               notes.push('글 ' + code + ': 좋아요를 읽지 못했습니다 (' + (e && e.message ? e.message : e) + ')');
             }
 
@@ -328,7 +402,8 @@
                 if (ctx.shouldStop()) throw new Error('STOPPED');
                 var curl = ORIGIN + '/api/v1/media/' + mediaId + '/comments/?can_support_threading=true&permalink_enabled=false' +
                   (minId ? '&min_id=' + encodeURIComponent(minId) : '');
-                var cjson = await ctx.fetchJson(curl, { headers: headers, retries: 1 });
+                var cjson = await guardedFetchJson(curl, { headers: headers, retries: 1 });
+                commentsOk = true;
                 var comments = cjson.comments || [];
                 for (var ci = 0; ci < comments.length; ci++) {
                   var cm = comments[ci] || {};
@@ -337,9 +412,10 @@
                     var ch = String(cu.username).toLowerCase();
                     if (ch !== me && !reactors[ch]) reactors[ch] = cu.full_name || '';
                   }
-                  if (cm.child_comment_count > 0 && cm.pk) {
+                  if (cm.child_comment_count > 0 && cm.pk && childRequestsThisPost < CHILD_COMMENT_CAP) {
+                    childRequestsThisPost++;
                     try {
-                      var childJson = await ctx.fetchJson(
+                      var childJson = await guardedFetchJson(
                         ORIGIN + '/api/v1/media/' + mediaId + '/comments/' + cm.pk + '/child_comments/',
                         { headers: headers, retries: 0 }
                       );
@@ -350,8 +426,10 @@
                         if (cch !== me && !reactors[cch]) reactors[cch] = ccu.full_name || '';
                       });
                     } catch (e) {
+                      if (e && e.fatal) throw e;
                       notes.push('글 ' + code + ': 일부 대댓글(답글)을 읽지 못했습니다.');
                     }
+                    await ctx.delay(); // H3: 대댓글 요청 사이에도 지연
                   }
                 }
                 commentPages++;
@@ -361,13 +439,18 @@
               }
             } catch (e) {
               if (e && e.message === 'STOPPED') throw e;
+              if (e && e.fatal) throw e;
               notes.push('글 ' + code + ': 댓글을 읽지 못했습니다 (' + (e && e.message ? e.message : e) + ')');
             }
           }
         } catch (e) {
           if (e && e.message === 'STOPPED') throw e;
+          if (e && e.fatal) throw e;
           notes.push('글 ' + code + ': 글 정보를 읽지 못해 건너뜁니다 (' + (e && e.message ? e.message : e) + ')');
         }
+
+        // M4: 좋아요·댓글 둘 다 읽지 못했으면(반응 0회가 아니라 읽기 자체가 실패) 이 글은 "실패"로 셉니다.
+        if (!mediaId || (!likersOk && !commentsOk)) postsFailed++;
 
         Object.keys(reactors).forEach(function (h) {
           if (!postCount[h]) postCount[h] = { n: reactors[h] || '', c: 0 };
@@ -380,12 +463,16 @@
       }
 
       var accounts = Object.keys(postCount).map(function (h) { return { u: h, n: postCount[h].n, c: postCount[h].c }; });
-      return { posts: postsRead, accounts: accounts, notes: notes };
+      return { posts: postsRead, failed: postsFailed, accounts: accounts, notes: notes };
     }
   };
 
   function loginMismatch(me) {
     return '지금 로그인된 인스타그램 계정이 @' + me + ' 가 아닙니다. @' + me + ' 로 로그인한 뒤 다시 스캔해 주세요.';
+  }
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   /** 프로필 공개 정보(주인 ID·팔로워/팔로잉 수). 실패하면 빈 객체. 페이지당 한 번만 부릅니다. */

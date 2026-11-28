@@ -286,8 +286,9 @@ const SUPPORT_CONFIG = {
   function renderCoupang() {
     const slots = document.querySelectorAll('.coupang-slot');
     if (!slots.length) return;
+    // L5: 확장이 넘긴 결과(#report=)를 보는 중이면 광고를 아예 불러오지 않습니다(방침과 일치시킴).
     // 꺼져 있거나, 살아 있는 파트너스 주소가 없으면(플레이스홀더/비https) 카드를 노출하지 않습니다.
-    if (!COUPANG_CONFIG.enabled || (!coupangIsLive() && !coupangPreviewMode())) {
+    if (window.__SUR_NO_THIRD_PARTY__ || !COUPANG_CONFIG.enabled || (!coupangIsLive() && !coupangPreviewMode())) {
       slots.forEach((slot) => { slot.innerHTML = ''; slot.hidden = true; });
       return;
     }

@@ -9,6 +9,11 @@
   };
   globalThis.__bgLog = log;
   globalThis.__tab = { id: 42, url: globalThis.__TAB_URL__ || 'https://www.threads.com/@jack.ai.lab', status: 'complete' };
+  // L8 테스트용: 팝업·옵션 페이지에서 온 메시지로 취급할 발신자(sender). background.js 의
+  // isTrustedSender() 가 sender.id/sender.url 로 판단하므로, 'start'/'unfollow'/'startGhost'/'clearAll'
+  // 테스트는 이 값을 sender 로 써야 합니다('stop'/'getState' 등은 검사하지 않아 상관없음).
+  const EXT_ID = 'test-ext-id';
+  globalThis.__TRUSTED_SENDER__ = { id: EXT_ID, url: 'chrome-extension://' + EXT_ID + '/popup.html' };
 
   function keysOf(keys) {
     if (keys === null || keys === undefined) return Object.keys(log.storage);
@@ -41,7 +46,16 @@
       executeScript: function (params) {
         log.injected.push(params);
         // 함수 주입의 반환값을 테스트가 정할 수 있게 합니다(예: 로그인 계정 확인).
-        if (params && params.func && typeof log.funcResult === 'function') return Promise.resolve([{ result: log.funcResult(params) }]);
+        if (params && params.func) {
+          if (typeof log.funcResult === 'function') return Promise.resolve([{ result: log.funcResult(params) }]);
+          // 기본값(테스트가 funcResult 를 정하지 않았을 때): probeCounts(platform, me 2개 인자) 는
+          // 로그인 확인이 된 것으로, 그 외(예: assertSameLogin 의 1개 인자)는 문자열 핸들로 가정합니다.
+          const args = params.args || [];
+          if (args.length >= 2) {
+            return Promise.resolve([{ result: { owner: args[1] || 'owner1', verified: true, followers: null, following: null } }]);
+          }
+          return Promise.resolve([{ result: 'owner1' }]);
+        }
         return Promise.resolve([{ result: true }]);
       }
     },
@@ -63,6 +77,7 @@
       }
     },
     runtime: {
+      id: EXT_ID,
       lastError: null,
       sendMessage: function (msg, cb) {
         if (msg && msg.type === 'state') log.states.push(msg.state);

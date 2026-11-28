@@ -99,7 +99,7 @@
       var U = root.SURUtil;
       var FOLLOWERS = ['팔로워', 'followers', 'follower'];
       var FOLLOWING = ['팔로잉', '팔로우 중', 'following'];
-      var out = { followers: null, following: null };
+      var out = { followers: null, following: null, verified: false };
       for (var t = 0; t < 20 && !out.followers; t++) {
         out.followers = U.labeledCount(FOLLOWERS);
         if (!out.followers) await U.sleep(250);
@@ -117,6 +117,26 @@
           }
         }
       } catch (e) { /* 창을 못 열면 프로필 숫자만 씁니다 */ }
+
+      // H2: 로그인 계정 확인 — API 로 먼저, 안 되면 좌측 내비게이션의 "내 프로필" 아이콘 링크로.
+      var uid = U.readCookie('ds_user_id');
+      if (uid) {
+        try {
+          var actual = await U.loggedInHandle('https://www.threads.com', uid,
+            { 'x-ig-app-id': '238260118697367', 'x-csrftoken': U.readCookie('csrftoken') || '' });
+          if (actual) {
+            out.verified = true;
+            if (actual.toLowerCase() !== String(me || '').toLowerCase()) out.mismatch = true;
+          }
+        } catch (e) { /* noop — 아래 내비게이션 확인으로 넘어감 */ }
+      }
+      if (!out.verified) {
+        var nav = navProfileHandle();
+        if (nav) {
+          out.verified = true;
+          if (nav.toLowerCase() !== String(me || '').toLowerCase()) out.mismatch = true;
+        }
+      }
       return out;
     },
 
@@ -288,6 +308,7 @@
       if (!sawOriginal) notes.push('글 ' + code + ': 답글 영역을 찾지 못했습니다(일부 답글만 세었을 수 있습니다).');
 
       // 2) 좋아요 — "활동 보기"(View activity) 버튼 → 다이얼로그
+      var likesOk = false;
       var btn = findActivityButton(D);
       if (!btn) {
         notes.push('글 ' + code + ': "활동 보기" 버튼을 찾지 못해 좋아요는 세지 못했습니다.');
@@ -302,6 +323,7 @@
           if (!dialog) {
             notes.push('글 ' + code + ': 좋아요 창(게시물 활동)이 열리지 않았습니다.');
           } else {
+            likesOk = true;
             await root.SURUtil.sleep(400 + Math.random() * 300);
             var scrollBox = D.pickScrollContainer(['[role="dialog"] div']) || dialog;
             await D.scrollToEnd({
@@ -330,14 +352,28 @@
             await closeStrayDialog(D);
           }
         } catch (e) {
+          likesOk = false;
           notes.push('글 ' + code + ': 좋아요 수집 실패 (' + (e && e.message ? e.message : e) + ')');
         }
       }
 
       var accounts = Object.keys(reactors).map(function (h) { return { u: h, n: reactors[h] || '' }; });
-      return { accounts: accounts, notes: notes };
+      // M4: 답글·좋아요 둘 다 읽지 못했으면(반응 0회가 아니라 읽기 자체가 실패) 이 글은 "실패"로 셉니다.
+      return { accounts: accounts, notes: notes, ok: sawOriginal || likesOk };
     }
   };
+
+  /** 좌측 내비게이션의 "내 프로필" 아이콘 링크 — 항상 로그인 계정의 프로필을 가리킵니다(X 의 AppTabBar_Profile_Link 와 같은 역할).
+   *  (주의) 지금 보고 있는 페이지 경로를 읽는 detectMe() 와는 다릅니다 — 로그인 계정 확인에는 이 함수만 씁니다. */
+  function navProfileHandle() {
+    var links = document.querySelectorAll('a[href^="/@"]');
+    for (var i = 0; i < links.length; i++) {
+      if (!links[i].querySelector('img')) continue;
+      var m = /^\/@([A-Za-z0-9._]+)/.exec(links[i].getAttribute('href') || '');
+      if (m) return m[1];
+    }
+    return '';
+  }
 
   /** 열려 있는 다이얼로그가 있으면 Escape 로 닫습니다(버튼을 누르지 않습니다). */
   async function closeStrayDialog(D) {

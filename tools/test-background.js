@@ -16,7 +16,7 @@
   eq('메시지 리스너 등록', typeof __bgLog.onMessage, 'function');
 
   // ---- 1) 정상 스캔 (팔로워 → 팔로잉) -----------------------------------------
-  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function (res) {
+  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, __TRUSTED_SENDER__, function (res) {
     __bgLog.responses.push(res);
   });
   await tick(30);
@@ -57,7 +57,7 @@
   eq('첫 스캔 뒷삭 0', result ? result.lostFollowers.length : -1, 0);
 
   // ---- 2) 두 번째 스캔: 팔로워가 줄면 "새로 뒷삭" ------------------------------
-  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
+  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, __TRUSTED_SENDER__, function () {});
   await tick(30);
   var runId2 = lastState().runId;
   collectorMsg({ from: 'sur-bridge', type: 'done', payload: { runId: runId2, kind: 'followers', method: 'api', complete: true, accounts: [{ u: 'alice' }] } });
@@ -72,7 +72,7 @@
 
   // ---- 3) 오류 발생 시: 상태 error, 스냅샷 유지 --------------------------------
   var snapBefore = JSON.stringify(__bgLog.storage['snap:threads:jack.ai.lab']);
-  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
+  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, __TRUSTED_SENDER__, function () {});
   await tick(30);
   var runId3 = lastState().runId;
   collectorMsg({ from: 'sur-bridge', type: 'error', payload: { runId: runId3, kind: 'followers', message: '목록을 열지 못했습니다.' } });
@@ -82,12 +82,12 @@
   eq('오류 시 스냅샷 보존', JSON.stringify(__bgLog.storage['snap:threads:jack.ai.lab']), snapBefore);
 
   // ---- 4) 중단 --------------------------------------------------------------
-  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, {}, function () {});
+  __bgLog.onMessage({ type: 'start', tabId: 42, platform: 'threads', me: 'jack.ai.lab' }, __TRUSTED_SENDER__, function () {});
   await tick(30);
   var runId4 = lastState().runId;
   collectorMsg({ from: 'sur-bridge', type: 'done', payload: { runId: runId4, kind: 'followers', method: 'dom', complete: true, accounts: [{ u: 'alice' }] } });
   await tick(30);
-  __bgLog.onMessage({ type: 'stop' }, {}, function () {});
+  __bgLog.onMessage({ type: 'stop' }, __TRUSTED_SENDER__, function () {});
   await tick(30);
   eq('중단 상태', lastState().status, 'stopped');
   eq('중단 시 탭에 stop 전달', (__bgLog.sentToTab || []).some(function (m) { return m.type === 'sur.stop'; }), true);

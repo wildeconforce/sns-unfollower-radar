@@ -28,7 +28,7 @@
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
-  /** 800~1500ms 사이 랜덤 딜레이 (플랫폼 레이트리밋 회피) */
+  /** 800~1500ms 사이 랜덤 딜레이. 요청 사이에 사람이 쓰는 정도의 간격을 둡니다(서버 부담·속도 제한을 피하기 위함). */
   function safeDelay(min, max) {
     var lo = typeof min === 'number' ? min : 800;
     var hi = typeof max === 'number' ? max : 1500;
@@ -264,14 +264,22 @@
     return collected >= Math.floor(expected.n * EXPECTED_RATIO);
   }
 
-  /** 로그인 계정과 입력 핸들이 다르면 fatal 오류(DOM 폴백 없이 중단)를 던집니다 */
+  /**
+   * 로그인 계정과 입력 핸들이 다르면, 또는 로그인 계정을 확인조차 못 했으면(H2: fail-closed)
+   * fatal 오류(DOM 폴백 없이 중단)를 던집니다.
+   */
   async function assertLoginMatches(origin, uid, headers, me) {
     var actual = await loggedInHandle(origin, uid, headers);
     var want = String(me || '').replace(/^@+/, '').toLowerCase();
-    if (actual && want && actual.toLowerCase() !== want) {
-      var err = new Error('로그인된 계정(@' + actual + ')과 입력한 핸들(@' + want + ')이 다릅니다. 내 계정 핸들을 입력해 주세요.');
-      err.fatal = true;
-      throw err;
+    if (!actual) {
+      var err1 = new Error('로그인 계정을 확인하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.');
+      err1.fatal = true;
+      throw err1;
+    }
+    if (want && actual.toLowerCase() !== want) {
+      var err2 = new Error('로그인된 계정(@' + actual + ')과 입력한 핸들(@' + want + ')이 다릅니다. 내 계정 핸들을 입력해 주세요.');
+      err2.fatal = true;
+      throw err2;
     }
   }
 

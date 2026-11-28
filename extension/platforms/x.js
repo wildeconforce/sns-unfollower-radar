@@ -86,6 +86,10 @@
       if (location.pathname.replace(/\/+$/, '').toLowerCase() !== '/' + String(acc.u).toLowerCase()) {
         return { ok: false, error: '@' + acc.u + ' 프로필로 이동하지 못했습니다.' };
       }
+      // M2: 다른 확인 창(예: 차단 확인)이 이미 떠 있으면, 그걸 대신 누르지 않도록 중단합니다.
+      if (document.querySelector('[data-testid="confirmationSheetConfirm"]')) {
+        return { ok: false, error: '다른 확인 창이 이미 열려 있습니다. 닫고 다시 시도해 주세요.' };
+      }
       // 프로필 헤더의 버튼만 봅니다. 아래 "추천" 목록의 팔로우 버튼과 섞이지 않도록.
       var header = function () {
         var col = document.querySelector('[data-testid="primaryColumn"]') || document;
@@ -96,10 +100,24 @@
         if (header().querySelector('[data-testid$="-follow"]')) return { ok: true, already: true };
         return { ok: false, error: '@' + acc.u + ' 프로필에서 팔로잉 버튼을 찾지 못했습니다.' };
       }
+      // M2: 버튼의 aria-label 에 대상 핸들이 들어 있는지 확인합니다(다른 사람 버튼을 잘못 누르지 않도록).
+      var ariaLabel = String(btn.getAttribute('aria-label') || '').toLowerCase();
+      if (ariaLabel.indexOf(String(acc.u).toLowerCase()) === -1) {
+        return { ok: false, error: '언팔 버튼이 @' + acc.u + ' 것인지 확인하지 못했습니다.' };
+      }
       var box = btn.closest('[data-testid="placementTracking"]') || btn.parentElement || header();
       btn.click();
       var confirm = await D.waitFor(function () { return document.querySelector('[data-testid="confirmationSheetConfirm"]'); }, 5000, 200);
-      if (!confirm) return { ok: false, error: '언팔 확인 창이 뜨지 않았습니다.' };
+      // 여기부터는 이미 버튼을 눌렀으므로(헤더 클릭) 실패해도 attempted 로 돌립니다(M6).
+      if (!confirm) return { ok: false, attempted: true, error: '언팔 확인 창이 뜨지 않았습니다.' };
+      // M2: 확인 창 문구에 대상 핸들이나 "언팔로우/unfollow" 가 있는지 확인합니다(다른 확인 창을 누르지 않도록).
+      var sheetScope = confirm.closest('[role="dialog"], [role="alertdialog"]') || document.body;
+      var sheetText = String(sheetScope.textContent || '').toLowerCase();
+      var looksRight = sheetText.indexOf(String(acc.u).toLowerCase()) !== -1 ||
+        sheetText.indexOf('unfollow') !== -1 || sheetText.indexOf('언팔로우') !== -1 || sheetText.indexOf('팔로우 취소') !== -1;
+      if (!looksRight) {
+        return { ok: false, attempted: true, error: '확인 창 내용이 언팔로우로 확인되지 않아 중단했습니다.' };
+      }
       confirm.click();
       // 여기부터는 요청이 나갔을 수 있으므로 실패여도 하루 횟수에 넣습니다(attempted).
       // 반영 신호: 헤더에 "팔로우" 버튼이 생기거나, 확인 창이 닫힌 뒤 "팔로잉" 버튼이 사라짐. X 화면 갱신이 늦을 때가 있어 10초 기다립니다.
@@ -250,10 +268,11 @@
       maxRounds: 150,
       settleRounds: 4
     });
-    if (out.length === 0 && !document.querySelector('[data-testid="UserCell"]')) {
+    var readOk = out.length > 0 || !!document.querySelector('[data-testid="UserCell"]');
+    if (!readOk) {
       notes.push('글 ' + id + ': 좋아요 목록을 읽지 못했습니다.');
     }
-    return { accounts: out, notes: notes };
+    return { accounts: out, notes: notes, ok: readOk };
   }
 
   /** 원글(time 의 href 가 이 글 ID) 다음에 오는 article 들의 작성자를 답글로 봅니다. */
@@ -280,6 +299,8 @@
       var isOriginal = link && idRe.test((link.getAttribute('href') || '').split('?')[0]);
       if (isOriginal) { passedOriginal = true; continue; }
       if (!passedOriginal) continue;
+      // 참고 항목: 추천·광고로 끼어든 글(소셜 컨텍스트 배지가 있는 article)은 답글이 아니므로 뺍니다.
+      if (arts[i].querySelector('[data-testid="socialContext"]')) continue;
       var nameLink = arts[i].querySelector('[data-testid="User-Name"] a[href^="/"]');
       if (!nameLink) continue;
       var hm = /^\/([A-Za-z0-9_]{1,15})$/.exec((nameLink.getAttribute('href') || '').split('?')[0]);
@@ -291,7 +312,7 @@
     }
     if (!passedOriginal) notes.push('글 ' + id + ': 원글을 찾지 못해 답글은 세지 못했습니다.');
     var accounts = Object.keys(reactors).map(function (h) { return { u: h, n: reactors[h] || '' }; });
-    return { accounts: accounts, notes: notes };
+    return { accounts: accounts, notes: notes, ok: passedOriginal };
   }
 
   function escapeRegExp(s) {
