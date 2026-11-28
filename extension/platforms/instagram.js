@@ -241,6 +241,146 @@
         settleRounds: 5
       });
       return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds, hidden: res.hidden };
+    },
+
+    /**
+     * 유령 팔로워: 프로필 페이지 그대로, 최근 n개 글의 좋아요·댓글 작성자를 모읍니다.
+     * 페이지 이동 없이 fetch() 로 글 상세 HTML(미디어 id)과 좋아요/댓글 API 를 직접 불러옵니다.
+     * @returns {Promise<{posts:number, accounts:Array<{u,n,c}>, notes:string[]}>}
+     *   accounts[].c = 그 사람이 반응한(좋아요 또는 댓글) 글의 개수(이번에 읽은 n개 중).
+     */
+    ghostCollect: async function (n, ctx) {
+      var D = root.SURDOM;
+      var me = String(ctx.me || '').toLowerCase();
+      var notes = [];
+
+      // 1) 그리드에서 최근 글 코드 모으기. 핸들이 붙은 /<handle>/p/CODE/ 와 /p/CODE/ 모두 대비.
+      var codes = [];
+      var kindByCode = Object.create(null);
+      // ponytail: 바로 다음이 await 문이라 function 선언식 대신 함수 표현식으로 둡니다
+      // (quickjs 테스트 러너가 "선언식 함수 바로 뒤 await 문" 조합에서 구문 오류를 내는 버그가 있음).
+      var collectPosts = function () {
+        var out = [];
+        var links = document.querySelectorAll('a[href]');
+        for (var i = 0; i < links.length; i++) {
+          var href = links[i].getAttribute('href') || '';
+          var m = /^\/(?:[A-Za-z0-9._]+\/)?(p|reel)\/([A-Za-z0-9_-]+)\/?$/.exec(href);
+          if (!m) continue;
+          out.push({ u: m[2], n: m[1] });
+        }
+        return out;
+      };
+      await D.scrollToEnd({
+        root: document.scrollingElement || document.documentElement,
+        collect: collectPosts,
+        onBatch: function (added) {
+          for (var i = 0; i < added.length && codes.length < n; i++) {
+            codes.push(added[i].u);
+            kindByCode[added[i].u] = added[i].n;
+          }
+        },
+        shouldStop: function () { return ctx.shouldStop() || codes.length >= n; },
+        maxRounds: 200,
+        settleRounds: 3
+      });
+      if (codes.length === 0) {
+        throw new Error('최근 글을 찾지 못했습니다. 프로필에 올린 글이 있는지 확인해 주세요.');
+      }
+
+      // 2) 글마다 미디어 id → 좋아요 → 댓글(대댓글 포함, 베스트 에포트)
+      var csrf = ctx.readCookie('csrftoken') || '';
+      var headers = { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf };
+      var postCount = Object.create(null); // handle(소문자) -> {n, c}
+      var postsRead = 0;
+
+      for (var p = 0; p < codes.length; p++) {
+        if (ctx.shouldStop()) throw new Error('STOPPED');
+        var code = codes[p];
+        var slug = kindByCode[code] === 'reel' ? 'reel' : 'p';
+        var reactors = Object.create(null); // 이번 글의 반응자 (handle -> name)
+
+        try {
+          var html = await (await fetch('/' + slug + '/' + code + '/', { credentials: 'include' })).text();
+          var idm = /al:ios:url"\s+content="instagram:\/\/media\?id=(\d+)"/.exec(html) ||
+            /"media_id"\s*:\s*"(\d+)"/.exec(html);
+          var mediaId = idm ? idm[1] : null;
+          if (!mediaId) {
+            notes.push('글 ' + code + ': 글 번호를 읽지 못해 건너뜁니다.');
+          } else {
+            try {
+              var likersJson = await ctx.fetchJson(ORIGIN + '/api/v1/media/' + mediaId + '/likers/', { headers: headers, retries: 1 });
+              (likersJson.users || []).forEach(function (u) {
+                if (!u || !u.username) return;
+                var h = String(u.username).toLowerCase();
+                if (h === me) return;
+                reactors[h] = u.full_name || '';
+              });
+            } catch (e) {
+              notes.push('글 ' + code + ': 좋아요를 읽지 못했습니다 (' + (e && e.message ? e.message : e) + ')');
+            }
+
+            await ctx.delay();
+
+            try {
+              var minId = null;
+              var commentPages = 0;
+              while (commentPages < 40) {
+                if (ctx.shouldStop()) throw new Error('STOPPED');
+                var curl = ORIGIN + '/api/v1/media/' + mediaId + '/comments/?can_support_threading=true&permalink_enabled=false' +
+                  (minId ? '&min_id=' + encodeURIComponent(minId) : '');
+                var cjson = await ctx.fetchJson(curl, { headers: headers, retries: 1 });
+                var comments = cjson.comments || [];
+                for (var ci = 0; ci < comments.length; ci++) {
+                  var cm = comments[ci] || {};
+                  var cu = cm.user || {};
+                  if (cu.username) {
+                    var ch = String(cu.username).toLowerCase();
+                    if (ch !== me && !reactors[ch]) reactors[ch] = cu.full_name || '';
+                  }
+                  if (cm.child_comment_count > 0 && cm.pk) {
+                    try {
+                      var childJson = await ctx.fetchJson(
+                        ORIGIN + '/api/v1/media/' + mediaId + '/comments/' + cm.pk + '/child_comments/',
+                        { headers: headers, retries: 0 }
+                      );
+                      (childJson.child_comments || []).forEach(function (cc) {
+                        var ccu = (cc && cc.user) || {};
+                        if (!ccu.username) return;
+                        var cch = String(ccu.username).toLowerCase();
+                        if (cch !== me && !reactors[cch]) reactors[cch] = ccu.full_name || '';
+                      });
+                    } catch (e) {
+                      notes.push('글 ' + code + ': 일부 대댓글(답글)을 읽지 못했습니다.');
+                    }
+                  }
+                }
+                commentPages++;
+                if (!cjson.has_more_comments || !cjson.next_min_id) break;
+                minId = cjson.next_min_id;
+                await ctx.delay();
+              }
+            } catch (e) {
+              if (e && e.message === 'STOPPED') throw e;
+              notes.push('글 ' + code + ': 댓글을 읽지 못했습니다 (' + (e && e.message ? e.message : e) + ')');
+            }
+          }
+        } catch (e) {
+          if (e && e.message === 'STOPPED') throw e;
+          notes.push('글 ' + code + ': 글 정보를 읽지 못해 건너뜁니다 (' + (e && e.message ? e.message : e) + ')');
+        }
+
+        Object.keys(reactors).forEach(function (h) {
+          if (!postCount[h]) postCount[h] = { n: reactors[h] || '', c: 0 };
+          postCount[h].c += 1;
+          if (reactors[h] && !postCount[h].n) postCount[h].n = reactors[h];
+        });
+        postsRead = p + 1;
+        ctx.progress('ghost-ig', postsRead, 'ig');
+        if (p < codes.length - 1) await ctx.delay();
+      }
+
+      var accounts = Object.keys(postCount).map(function (h) { return { u: h, n: postCount[h].n, c: postCount[h].c }; });
+      return { posts: postsRead, accounts: accounts, notes: notes };
     }
   };
 

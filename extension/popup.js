@@ -13,7 +13,10 @@
     query: '',
     sort: 'handle',
     scanning: false,
-    settings: { reportUrl: DEFAULT_REPORT_URL }
+    settings: { reportUrl: DEFAULT_REPORT_URL, ghostPosts: 12 },
+    ghost: null,
+    ghostTab: 'ghosts',
+    ghostBusy: false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -41,7 +44,14 @@
     reportNote: $('reportNote'),
     refreshBtn: $('refreshBtn'),
     reportBtnTop: $('reportBtnTop'),
-    settingsBtn: $('settingsBtn')
+    settingsBtn: $('settingsBtn'),
+    ghostBtn: $('ghostBtn'),
+    ghostStopBtn: $('ghostStopBtn'),
+    ghostProgressWrap: $('ghostProgressWrap'),
+    ghostProgressText: $('ghostProgressText'),
+    ghostResult: $('ghostResult'),
+    ghostSummary: $('ghostSummary'),
+    ghostList: $('ghostList')
   };
 
   const PLATFORM_LABEL = {
@@ -101,6 +111,7 @@
     state.settings = Object.assign(state.settings, saved.settings || {});
     state.me = (saved['me:' + platform] || '').trim();
     el.meInput.value = state.me;
+    updateGhostButtonLabel();
 
     const detected = await detectMeOnPage(platform);
     if (detected && !state.me) {
@@ -112,6 +123,12 @@
     }
     refreshScanButton();
     await loadResult(platform);
+    await loadGhost(platform);
+  }
+
+  function updateGhostButtonLabel() {
+    const n = state.settings.ghostPosts || 12;
+    el.ghostBtn.textContent = '유령 팔로워 찾기 (최근 ' + n + '개 글)';
   }
 
   function setPlatform(platform, hint) {
@@ -232,6 +249,7 @@
 
   function applyState(s) {
     if (!s || s.status === 'idle') return;
+    if (s.mode === 'ghost') { applyGhostState(s); return; }
     if (state.platform && s.platform && s.platform !== state.platform) return;
     state.scanning = s.status === 'running';
     if (s.status === 'running') {
@@ -259,6 +277,129 @@
         loadResult(s.platform);
       }
       refreshScanButton();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 유령 팔로워
+  // ---------------------------------------------------------------------------
+  async function startGhost() {
+    if (!state.platform || !state.result || state.ghostBusy) return;
+    state.ghostBusy = true;
+    el.ghostResult.hidden = true;
+    el.ghostProgressWrap.hidden = false;
+    el.ghostProgressText.textContent = '준비하는 중…';
+    el.ghostBtn.disabled = true;
+    const n = state.settings.ghostPosts || 12;
+    const res = await send({ type: 'startGhost', tabId: state.tabId, platform: state.platform, me: state.me, n: n });
+    if (res && res.ok === false) {
+      state.ghostBusy = false;
+      el.ghostProgressWrap.hidden = true;
+      el.ghostBtn.disabled = !!(state.result && state.result.partial);
+      showNotice(res.error || '유령 팔로워를 찾지 못했습니다.', 'error');
+    }
+  }
+
+  async function stopGhost() {
+    await send({ type: 'stop' });
+    el.ghostProgressText.textContent = '중단하는 중…';
+  }
+
+  function applyGhostState(s) {
+    if (state.platform && s.platform && s.platform !== state.platform) return;
+    const running = s.status === 'running';
+    state.ghostBusy = running;
+    el.ghostProgressWrap.hidden = !running;
+    el.ghostBtn.disabled = running || !!(state.result && state.result.partial);
+    if (running) {
+      el.ghostProgressText.textContent = s.message || '유령 팔로워를 찾는 중…';
+      return;
+    }
+    if (s.status === 'done') {
+      el.ghostProgressText.textContent = '완료';
+      loadGhost(s.platform);
+    } else if (s.status === 'error') {
+      showNotice(s.error || '유령 팔로워 찾기 중 오류가 발생했습니다.', 'error');
+    } else if (s.status === 'stopped') {
+      showNotice(s.message || '사용자가 중단했습니다.', '');
+    }
+  }
+
+  async function loadGhost(platform) {
+    if (!platform) return;
+    const data = await storageGet(['ghost:' + platform]);
+    const g = data['ghost:' + platform];
+    if (!g || g.me !== state.me) {
+      state.ghost = null;
+      el.ghostResult.hidden = true;
+      return;
+    }
+    state.ghost = g;
+    el.ghostResult.hidden = false;
+    const followersN = (g.counts && g.counts.followers) || 0;
+    const ghostsN = (g.counts && g.counts.ghosts) || 0;
+    const pct = followersN ? Math.round((ghostsN / followersN) * 100) : 0;
+    el.ghostSummary.textContent = '최근 ' + U.formatNumber(g.posts || 0) + '개 글 기준 · 팔로워 ' +
+      U.formatNumber(followersN) + '명 중 반응 0회 ' + U.formatNumber(ghostsN) + '명(' + pct + '%)';
+    renderGhostList();
+  }
+
+  function currentGhostAccounts() {
+    if (!state.ghost) return [];
+    return state.ghostTab === 'top' ? (state.ghost.top || []) : (state.ghost.ghosts || []);
+  }
+
+  function renderGhostList() {
+    const list = currentGhostAccounts();
+    el.ghostList.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    const MAX_ROWS = 300;
+    list.slice(0, MAX_ROWS).forEach((acc) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.setAttribute('role', 'listitem');
+
+      const av = document.createElement('span');
+      av.className = 'avatar';
+      av.textContent = (acc.u || '?').slice(0, 2);
+
+      const main = document.createElement('div');
+      main.className = 'row-main';
+      const a = document.createElement('a');
+      a.className = 'row-handle';
+      a.href = profileLink(state.platform, acc.u);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = '@' + acc.u;
+      main.appendChild(a);
+      if (acc.n) {
+        const nm = document.createElement('span');
+        nm.className = 'row-name';
+        nm.textContent = acc.n;
+        main.appendChild(nm);
+      }
+
+      row.appendChild(av);
+      row.appendChild(main);
+      if (state.ghostTab === 'top') {
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = (acc.c || 0) + '회';
+        row.appendChild(tag);
+      }
+      frag.appendChild(row);
+    });
+    el.ghostList.appendChild(frag);
+    if (list.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'empty';
+      empty.textContent = state.ghostTab === 'top' ? '아직 반응한 팔로워가 없습니다.' : '유령 팔로워가 없습니다.';
+      el.ghostList.appendChild(empty);
+    } else if (list.length > MAX_ROWS) {
+      const more = document.createElement('p');
+      more.className = 'list-more';
+      more.textContent = (list.length - MAX_ROWS) + '명이 더 있습니다. CSV 다운로드로 전체를 확인하세요.';
+      el.ghostList.appendChild(more);
     }
   }
 
@@ -294,6 +435,7 @@
     } else if (/^(부분 수집|확인 필요)/.test(el.notice.textContent)) {
       showNotice('');
     }
+    if (!state.ghostBusy) el.ghostBtn.disabled = !!result.partial;
     renderList();
   }
 
@@ -424,12 +566,17 @@
   // ---------------------------------------------------------------------------
   function reportGroups() {
     const r = state.result;
-    return [
+    const groups = [
       { key: 'lostFollowers', label: '새로 뒷삭된 계정', accounts: r.lostFollowers || [] },
       { key: 'notFollowingBack', label: '비맞팔 (내가 팔로우만)', accounts: r.notFollowingBack || [] },
       { key: 'fans', label: '상대만 팔로우', accounts: r.fans || [] },
       { key: 'mutual', label: '맞팔', accounts: r.mutual || [] }
     ];
+    if (state.ghost && state.ghost.me === r.me) {
+      groups.push({ key: 'ghosts', label: '유령 팔로워 (최근 ' + (state.ghost.posts || 0) + '개 글 기준)', accounts: state.ghost.ghosts || [] });
+      groups.push({ key: 'ghostTop', label: '찐팬 TOP10', accounts: state.ghost.top || [] });
+    }
+    return groups;
   }
 
   function downloadCsv() {
@@ -511,6 +658,16 @@
       state.activeTab = btn.getAttribute('data-tab');
       document.querySelectorAll('.stat').forEach((b) => b.classList.toggle('active', b === btn));
       renderList();
+    });
+  });
+
+  el.ghostBtn.addEventListener('click', startGhost);
+  el.ghostStopBtn.addEventListener('click', stopGhost);
+  document.querySelectorAll('.gtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.ghostTab = btn.getAttribute('data-gtab');
+      document.querySelectorAll('.gtab').forEach((b) => b.classList.toggle('active', b === btn));
+      renderGhostList();
     });
   });
 

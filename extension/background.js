@@ -16,7 +16,8 @@ const DEFAULT_SETTINGS = {
   reportUrl: 'https://www.wildeconforce.com/unfollower-report',
   delayMin: 800,
   delayMax: 1500,
-  includeNames: true
+  includeNames: true,
+  ghostPosts: 12
 };
 
 // 예전 기본값(더 이상 연결되지 않는 주소)이 저장돼 있으면 현재 기본값으로 바꿉니다.
@@ -26,6 +27,9 @@ const STATE_KEY = 'scanState';
 const RESULT_PREFIX = 'result:';
 const SNAP_PREFIX = 'snap:';
 const PEND_PREFIX = 'pend:';   // 급감이 의심돼 확정을 미룬 스캔의 팔로워 수
+const GHOST_PREFIX = 'ghost:';
+const GHOST_POSTS_MIN = 6;
+const GHOST_POSTS_MAX = 30;
 
 let session = null;        // 현재 스캔 세션 (메모리)
 let pending = null;        // { runId, kind, resolve, reject }
@@ -59,6 +63,7 @@ function persistSession() {
     tabId: session.tabId,
     platform: session.platform,
     me: session.me,
+    mode: session.mode,
     status: session.status,
     phase: session.phase,
     kindIndex: session.kindIndex,
@@ -67,6 +72,7 @@ function persistSession() {
     expected: session.expected,
     method: session.method,
     completed: session.completed,
+    ghost: session.ghost,
     notes: session.notes,
     message: session.message,
     error: session.error,
@@ -96,16 +102,18 @@ function publicState() {
     runId: session.runId,
     platform: session.platform,
     me: session.me,
+    mode: session.mode || 'scan',
     status: session.status,
     phase: session.phase,
-    kind: session.kinds[session.kindIndex] || '',
-    counts: session.collected,
+    kind: session.kinds ? (session.kinds[session.kindIndex] || '') : '',
+    counts: session.collected || {},
     expected: session.expected || {},
     message: session.message || '',
     error: session.error || '',
     notes: session.notes || [],
     method: session.method || {},
     completed: session.completed || {},
+    ghost: session.ghost || null,
     startedAt: session.startedAt,
     finishedAt: session.finishedAt,
     storageError: session.storageError || ''
@@ -223,9 +231,9 @@ function kindLabel(kind) {
 // ---------------------------------------------------------------------------
 // 주입
 // ---------------------------------------------------------------------------
-async function injectCollector(s, kind) {
+async function injectCollector(s, kind, extra) {
   const settings = await getSettings();
-  const cfg = {
+  const cfg = Object.assign({
     platform: s.platform,
     kind: kind,
     me: s.me,
@@ -233,7 +241,7 @@ async function injectCollector(s, kind) {
     expected: (s.expected && s.expected[kind]) || null,
     delayMin: Math.max(300, Number(settings.delayMin) || 800),
     delayMax: Math.max(400, Number(settings.delayMax) || 1500)
-  };
+  }, extra || {});
 
   // 설정값을 페이지 변수로 주입 (files 주입은 인자를 넘길 수 없음)
   await chrome.scripting.executeScript({
@@ -361,6 +369,201 @@ async function runScan(tabId, platform, me) {
       session.error = err && err.message ? err.message : String(err);
     }
     await finalize(true);
+  } finally {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    pending = null;
+    session.finishedAt = new Date().toISOString();
+    persistSession();
+    broadcast();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 유령 팔로워 — 최근 N개 글에 반응(좋아요·댓글)이 한 번도 없는 팔로워
+// ---------------------------------------------------------------------------
+/** 이번 글에서 반응한 사람들을 전체 집계에 더합니다. c 가 있으면 이미 집계된 글 수로, 없으면 이번 호출 = 1건의 글로 봅니다. */
+function mergeEngaged(map, accounts) {
+  const seenThisCall = Object.create(null);
+  (accounts || []).forEach((a) => {
+    const h = String(a.u || '').toLowerCase();
+    if (!h || seenThisCall[h]) return;
+    seenThisCall[h] = true;
+    const c = Number(a.c) > 0 ? Math.round(a.c) : 1;
+    if (!map[h]) map[h] = { n: a.n || '', c: 0 };
+    map[h].c += c;
+    if (a.n && !map[h].n) map[h].n = a.n;
+  });
+}
+
+/**
+ * 팔로워 목록에서 반응이 0회인 "유령"과, 반응이 많은 "찐팬 TOP10"을 가립니다.
+ * @param {string} me
+ * @param {Array} followers  CMP.toAccountList() 로 정리된 팔로워 목록
+ * @param {Object} engaged   handle(소문자) -> {n, c}
+ */
+function computeGhost(me, followers, engaged) {
+  const meLower = String(me || '').toLowerCase();
+  const ghosts = [];
+  const top = [];
+  for (let i = 0; i < followers.length; i++) {
+    const f = followers[i];
+    if (f.u === meLower) continue;
+    const e = engaged[f.u];
+    if (!e || !e.c) ghosts.push({ u: f.u, n: f.n || '' });
+    else top.push({ u: f.u, n: f.n || e.n || '', c: e.c });
+  }
+  top.sort((a, b) => b.c - a.c || a.u.localeCompare(b.u));
+  return { ghosts: ghosts, top: top.slice(0, 10), engagedCount: top.length };
+}
+
+const GHOST_PAGE_URL = {
+  threads: (me, code) => 'https://www.threads.com/@' + me + '/post/' + code,
+  x: (me, code) => 'https://x.com/' + me + '/status/' + code
+};
+
+/** 스레드·X: 글 목록을 모은 뒤 글마다 반응자를 모읍니다 (ensureUrl/injectCollector/collectKind 재사용). */
+async function collectGhostPosts(s, codes, engaged) {
+  for (let i = 0; i < codes.length; i++) {
+    if (s.status === 'stopped') return;
+    s.phase = 'post';
+    s.ghost.postsRead = i;
+    s.message = '글 ' + (i + 1) + '/' + codes.length + ' 읽는 중…';
+    persistSession();
+    broadcast();
+
+    let postAccounts = [];
+    let postNotes = [];
+    if (s.platform === 'threads') {
+      await ensureUrl(s, GHOST_PAGE_URL.threads(s.me, codes[i]));
+      await injectCollector(s, 'ghost-post', { postCode: codes[i] });
+      const r = await collectKind(s, 'ghost-post');
+      if (r.stopped) { s.status = 'stopped'; return; }
+      postAccounts = r.accounts || [];
+      postNotes = r.notes || [];
+    } else {
+      // X: 좋아요 페이지와 글 상세(답글) 페이지, 두 번 이동합니다.
+      await ensureUrl(s, GHOST_PAGE_URL.x(s.me, codes[i]) + '/likes');
+      await injectCollector(s, 'ghost-post', { postCode: codes[i], postPage: 'likes' });
+      const rl = await collectKind(s, 'ghost-post');
+      if (rl.stopped) { s.status = 'stopped'; return; }
+      postAccounts = postAccounts.concat(rl.accounts || []);
+      postNotes = postNotes.concat(rl.notes || []);
+
+      await ensureUrl(s, GHOST_PAGE_URL.x(s.me, codes[i]));
+      await injectCollector(s, 'ghost-post', { postCode: codes[i], postPage: 'replies' });
+      const rr = await collectKind(s, 'ghost-post');
+      if (rr.stopped) { s.status = 'stopped'; return; }
+      postAccounts = postAccounts.concat(rr.accounts || []);
+      postNotes = postNotes.concat(rr.notes || []);
+    }
+
+    mergeEngaged(engaged, postAccounts);
+    if (postNotes.length) s.notes = s.notes.concat(postNotes);
+    s.ghost.postsRead = i + 1;
+  }
+}
+
+async function runGhost(tabId, platform, me, n) {
+  if (session && session.status === 'running') throw new Error('이미 스캔 또는 유령 팔로워 찾기가 진행 중입니다. 먼저 중단해 주세요.');
+  if (SCAN_PLATFORMS.indexOf(platform) === -1) throw new Error('지원하지 않는 플랫폼입니다.');
+  if (unfollowBusy) throw new Error('언팔을 처리하는 중입니다. 잠시 뒤 다시 시도해 주세요.');
+
+  const postsN = Math.max(GHOST_POSTS_MIN, Math.min(GHOST_POSTS_MAX, Number(n) || 12));
+  const stored = await new Promise((resolve) => chrome.storage.local.get([RESULT_PREFIX + platform], (d) => resolve(d || {})));
+  const scan = stored[RESULT_PREFIX + platform];
+  const followers = scan ? CMP.toAccountList(scan.followers) : [];
+  if (!scan || followers.length === 0) {
+    throw new Error('먼저 스캔해 주세요. ' + ((U.PLATFORMS[platform] || {}).label || platform) + ' 팔로워 스캔 결과가 없습니다.');
+  }
+  if (scan.partial || (scan.complete && scan.complete.followers === false)) {
+    throw new Error('팔로워 스캔이 끝까지 완료되지 않았습니다. 먼저 스캔을 끝까지 마친 뒤 다시 시도해 주세요.');
+  }
+
+  session = {
+    runId: 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    tabId: tabId,
+    platform: platform,
+    me: me,
+    mode: 'ghost',
+    status: 'running',
+    phase: 'starting',
+    notes: [],
+    message: '유령 팔로워를 찾는 중…',
+    // ponytail: 이번 ghost 실행에서는 로그인 계정을 다시 확인하지 않고, 직전 완전 스캔 때 확인된
+    // ownerId 를 그대로 가져다 씁니다(읽기 전용이라 unfollow 만큼 위험하지 않다고 판단).
+    // 업그레이드 지점: 정식 스캔처럼 platform.loginId()/profileInfo() 로 다시 대조.
+    ownerId: scan.ownerId || '',
+    ghost: { postsTarget: postsN, postsRead: 0, postsTotal: 0 },
+    startedAt: new Date().toISOString()
+  };
+  persistSession();
+  broadcast();
+
+  try {
+    const engaged = Object.create(null);
+    let postsRead = 0;
+
+    if (platform === 'instagram') {
+      await ensureUrl(session, U.profileUrl(platform, me));
+      session.phase = 'inject';
+      session.message = '최근 글을 모으는 중…';
+      persistSession(); broadcast();
+      await injectCollector(session, 'ghost-ig', { n: postsN });
+      const res = await collectKind(session, 'ghost-ig');
+      if (res.stopped) {
+        session.status = 'stopped';
+        session.message = '사용자가 중단했습니다.';
+      } else {
+        postsRead = res.posts || 0;
+        mergeEngaged(engaged, res.accounts);
+        if (res.notes && res.notes.length) session.notes = session.notes.concat(res.notes);
+      }
+    } else {
+      await ensureUrl(session, U.profileUrl(platform, me));
+      session.phase = 'inject';
+      session.message = '글 목록을 모으는 중…';
+      persistSession(); broadcast();
+      await injectCollector(session, 'ghost-list', { n: postsN });
+      const listRes = await collectKind(session, 'ghost-list');
+      if (listRes.stopped) {
+        session.status = 'stopped';
+        session.message = '사용자가 중단했습니다.';
+      } else {
+        const codes = (listRes.codes || []).slice(0, postsN);
+        session.ghost.postsTotal = codes.length;
+        if (listRes.notes && listRes.notes.length) session.notes = session.notes.concat(listRes.notes);
+        if (codes.length === 0) throw new Error('글이 없어 유령 팔로워를 찾을 수 없습니다.');
+        await collectGhostPosts(session, codes, engaged);
+        postsRead = session.ghost.postsRead;
+      }
+    }
+
+    if (session.status === 'stopped') return;
+
+    const g = computeGhost(me, followers, engaged);
+    const payload = {
+      v: 1,
+      me: me,
+      ownerId: session.ownerId || '',
+      at: new Date().toISOString(),
+      posts: postsRead,
+      counts: { followers: followers.length, engaged: g.engagedCount, ghosts: g.ghosts.length },
+      ghosts: g.ghosts,
+      top: g.top,
+      notes: session.notes
+    };
+    const saved = await setLocal({ [GHOST_PREFIX + platform]: payload });
+    if (!saved.ok) {
+      session.notes = session.notes.concat(['결과를 저장하지 못했습니다(저장 공간 부족).']);
+      session.storageError = saved.error;
+    }
+    session.status = 'done';
+    session.message = '완료';
+  } catch (err) {
+    if (session.status !== 'stopped') {
+      session.status = 'error';
+      session.error = err && err.message ? err.message : String(err);
+    }
   } finally {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     pending = null;
@@ -630,9 +833,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.remove([SNAP_PREFIX + who, PEND_PREFIX + who, RESULT_PREFIX + msg.platform], () => sendResponse({ ok: true }));
     return true;
   }
+
+  if (msg.type === 'startGhost') {
+    runGhost(msg.tabId, msg.platform, msg.me, msg.n)
+      .then(() => sendResponse({ ok: true }))
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+
+  if (msg.type === 'getGhost') {
+    chrome.storage.local.get([GHOST_PREFIX + msg.platform], (d) => {
+      sendResponse({ result: d[GHOST_PREFIX + msg.platform] || null });
+    });
+    return true;
+  }
 });
 
 const HANDLE_RE = /^[A-Za-z0-9._]{1,60}$/;
+const CODE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 /** 수집기가 올린 계정 목록에서 핸들 형식이 맞는 것만 남깁니다 */
 function cleanAccounts(list) {
@@ -643,7 +861,23 @@ function cleanAccounts(list) {
     if (!a || typeof a.u !== 'string' || !HANDLE_RE.test(a.u)) continue;
     const acc = { u: a.u, n: typeof a.n === 'string' ? a.n.slice(0, 120) : '' };
     if (a.id !== undefined && a.id !== null && /^\d{1,25}$/.test(String(a.id))) acc.id = String(a.id);
+    // 유령 팔로워: 인스타는 한 번의 주입으로 전체 글의 "반응한 글 수" 를 이미 집계해 돌려줍니다.
+    if (typeof a.c === 'number' && isFinite(a.c) && a.c > 0) acc.c = Math.min(Math.round(a.c), 1000);
     out.push(acc);
+  }
+  return out;
+}
+
+/** 수집기가 올린 글 코드/ID 목록에서 형식이 맞는 것만, 중복 없이 남깁니다 */
+function cleanCodes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = Object.create(null);
+  for (let i = 0; i < list.length && out.length < 200; i++) {
+    const c = String(list[i] == null ? '' : list[i]);
+    if (!CODE_RE.test(c) || seen[c]) continue;
+    seen[c] = true;
+    out.push(c);
   }
   return out;
 }
@@ -655,8 +889,14 @@ function handleCollectorMessage(msg, sender) {
   if (p.runId !== session.runId) return;
 
   if (msg.type === 'progress') {
-    session.collected[p.kind] = p.count;
-    session.message = (p.kind === 'followers' ? '팔로워' : '팔로잉') + ' ' + p.count + '명 수집 중…';
+    if (session.mode === 'ghost') {
+      session.ghost = session.ghost || {};
+      session.ghost.postsRead = p.count;
+      session.message = '글 ' + p.count + (session.ghost.postsTarget ? '/' + session.ghost.postsTarget : '') + ' 읽는 중…';
+    } else {
+      session.collected[p.kind] = p.count;
+      session.message = (p.kind === 'followers' ? '팔로워' : '팔로잉') + ' ' + p.count + '명 수집 중…';
+    }
     armIdleTimer(session, pending.kind);
     persistSession();
     broadcast();
@@ -687,8 +927,15 @@ function handleCollectorMessage(msg, sender) {
     if (!cur || cur.kind !== p.kind) return;
     pending = null;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
-    cur.resolve({ accounts: cleanAccounts(p.accounts), method: p.method, complete: p.complete,
-      notes: Array.isArray(p.notes) ? p.notes.map(String).slice(0, 50) : [] });
+    const resolved = {
+      method: p.method,
+      complete: p.complete,
+      notes: Array.isArray(p.notes) ? p.notes.map(String).slice(0, 50) : []
+    };
+    if (p.accounts !== undefined) resolved.accounts = cleanAccounts(p.accounts);
+    if (p.codes !== undefined) resolved.codes = cleanCodes(p.codes);
+    if (typeof p.posts === 'number') resolved.posts = p.posts;
+    cur.resolve(resolved);
     return;
   }
 

@@ -161,8 +161,142 @@
         throw new Error('목록을 읽지 못했습니다. 로그인 상태와 페이지를 확인해 주세요. (' + empty + ')');
       }
       return { accounts: accounts, complete: !res.hitMax, rounds: res.rounds, hidden: res.hidden };
+    },
+
+    /** 유령 팔로워 1단계: 내 타임라인에서 최근 n개 "내 글"의 ID를 모읍니다 (재게시는 다른 핸들이라 자연히 제외). */
+    ghostListPosts: async function (n, ctx) {
+      var D = root.SURDOM;
+      var me = String(ctx.me || '').toLowerCase();
+      var meRe = escapeRegExp(me);
+      var ids = [];
+      // ponytail: 바로 다음이 await 문이라 함수 표현식으로 둡니다 (quickjs 구문 검사 버그 회피).
+      var collect = function () {
+        var out = [];
+        var arts = document.querySelectorAll('article[data-testid="tweet"]');
+        for (var i = 0; i < arts.length; i++) {
+          var t = arts[i].querySelector('time');
+          var a = t ? t.closest('a[href*="/status/"]') : null;
+          if (!a) continue;
+          var href = (a.getAttribute('href') || '').split('?')[0];
+          var m = new RegExp('^/' + meRe + '/status/(\\d+)$').exec(href);
+          if (!m) continue;
+          out.push({ u: m[1] });
+        }
+        return out;
+      };
+      await D.scrollToEnd({
+        root: document.scrollingElement || document.documentElement,
+        collect: collect,
+        onBatch: function (added) {
+          for (var i = 0; i < added.length && ids.length < n; i++) ids.push(added[i].u);
+          ctx.progress('ghost-list', ids.length, 'dom');
+        },
+        shouldStop: function () { return ctx.shouldStop() || ids.length >= n; },
+        maxRounds: 200,
+        settleRounds: 4
+      });
+      if (ids.length === 0) {
+        throw new Error('최근 글을 찾지 못했습니다. 프로필에 올린 글이 있는지 확인해 주세요.');
+      }
+      return { codes: ids };
+    },
+
+    /**
+     * 유령 팔로워 2단계: 글 하나의 반응자. 좋아요 페이지(.../likes)와 글 상세 페이지를 각각
+     * 따로 불러 호출되며, ctx.postPage 로 지금 어느 페이지인지 압니다(배경이 두 번 이동·주입).
+     */
+    ghostPostReactions: async function (id, ctx) {
+      var D = root.SURDOM;
+      var me = String(ctx.me || '').toLowerCase();
+      if (ctx.postPage === 'replies') return ghostReplies(id, ctx, me, D);
+      return ghostLikes(id, ctx, me, D);
     }
   };
+
+  /** X 는 15초까지 느리게 뜰 수 있어 넉넉히 기다립니다 (실계정 확인 필요). */
+  async function ghostLikes(id, ctx, me, D) {
+    var notes = [];
+    var out = [];
+    var seen = Object.create(null);
+    await D.waitFor(function () {
+      return document.querySelector('[data-testid="primaryColumn"] [data-testid="UserCell"]') ? true : null;
+    }, 15000, 300);
+    // ponytail: 바로 다음이 await 문이라 함수 표현식으로 둡니다 (quickjs 구문 검사 버그 회피).
+    var collect = function () {
+      var list = [];
+      var col = document.querySelector('[data-testid="primaryColumn"]') || document;
+      var cells = col.querySelectorAll('[data-testid="UserCell"]');
+      for (var i = 0; i < cells.length; i++) {
+        var link = cells[i].querySelector('a[href^="/"]');
+        if (!link) continue;
+        var m = /^\/([A-Za-z0-9_]{1,15})$/.exec((link.getAttribute('href') || '').split('?')[0]);
+        if (!m) continue;
+        var h = m[1].toLowerCase();
+        if (h === me) continue;
+        var nameEl = cells[i].querySelector('[data-testid="User-Name"] span');
+        list.push({ u: h, n: nameEl ? D.normText(nameEl.textContent) : '' });
+      }
+      return list;
+    };
+    await D.scrollToEnd({
+      root: document.scrollingElement || document.documentElement,
+      collect: collect,
+      onBatch: function (added) {
+        for (var i = 0; i < added.length; i++) {
+          if (!seen[added[i].u]) { seen[added[i].u] = true; out.push(added[i]); }
+        }
+      },
+      shouldStop: ctx.shouldStop,
+      maxRounds: 150,
+      settleRounds: 4
+    });
+    if (out.length === 0 && !document.querySelector('[data-testid="UserCell"]')) {
+      notes.push('글 ' + id + ': 좋아요 목록을 읽지 못했습니다.');
+    }
+    return { accounts: out, notes: notes };
+  }
+
+  /** 원글(time 의 href 가 이 글 ID) 다음에 오는 article 들의 작성자를 답글로 봅니다. */
+  async function ghostReplies(id, ctx, me, D) {
+    var notes = [];
+    await D.waitFor(function () { return document.querySelectorAll('article[data-testid="tweet"]').length > 0 ? true : null; }, 15000, 300);
+    // 답글이 늦게 붙는 경우를 위해 몇 번 더 기다리며 스크롤합니다.
+    await D.scrollToEnd({
+      root: document.scrollingElement || document.documentElement,
+      collect: function () { return []; },
+      onBatch: function () {},
+      shouldStop: ctx.shouldStop,
+      maxRounds: 6,
+      settleRounds: 2,
+      minIdleMs: 1200
+    });
+    var reactors = Object.create(null);
+    var arts = document.querySelectorAll('article[data-testid="tweet"]');
+    var passedOriginal = false;
+    var idRe = new RegExp('/status/' + escapeRegExp(id) + '$');
+    for (var i = 0; i < arts.length; i++) {
+      var t = arts[i].querySelector('time');
+      var link = t ? t.closest('a[href*="/status/"]') : null;
+      var isOriginal = link && idRe.test((link.getAttribute('href') || '').split('?')[0]);
+      if (isOriginal) { passedOriginal = true; continue; }
+      if (!passedOriginal) continue;
+      var nameLink = arts[i].querySelector('[data-testid="User-Name"] a[href^="/"]');
+      if (!nameLink) continue;
+      var hm = /^\/([A-Za-z0-9_]{1,15})$/.exec((nameLink.getAttribute('href') || '').split('?')[0]);
+      if (!hm) continue;
+      var handle = hm[1].toLowerCase();
+      if (handle === me || reactors[handle]) continue;
+      var nameEl = arts[i].querySelector('[data-testid="User-Name"] span');
+      reactors[handle] = nameEl ? D.normText(nameEl.textContent) : '';
+    }
+    if (!passedOriginal) notes.push('글 ' + id + ': 원글을 찾지 못해 답글은 세지 못했습니다.');
+    var accounts = Object.keys(reactors).map(function (h) { return { u: h, n: reactors[h] || '' }; });
+    return { accounts: accounts, notes: notes };
+  }
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
 
   function linkCount(hrefs) {
     for (var i = 0; i < hrefs.length; i++) {

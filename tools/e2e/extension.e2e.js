@@ -44,18 +44,55 @@ function xOtherProfile(handle) {
   </script></body></html>`;
 }
 
+// 유령 팔로워(X): 내 글 3개 + 글마다 좋아요/답글 반응자.
+// f000 은 세 글 모두 반응(찐팬 1위=3회), f001 은 두 글(2회), f002·f003 은 한 글씩(1회) — 나머지 36명은 유령.
+const X_MY_POSTS = {
+  9001: { likers: ['f000', 'f001'], repliers: ['f002'] },
+  9002: { likers: ['f000'], repliers: [] },
+  9003: { likers: ['f001'], repliers: ['f000', 'f003'] }
+};
+
 function xProfile() {
   if (mock.profile === 'none') return '<html><body><main>profile</main></body></html>';
   const p = mock.profile || { followers: mock.followers.length, following: mock.following.length };
+  const tweets = Object.keys(X_MY_POSTS).map((id) =>
+    `<article data-testid="tweet"><a href="/testme/status/${id}"><time datetime="2026-01-01T00:00:00Z">1h</time></a></article>`
+  ).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
   <div data-testid="primaryColumn">
     <a href="/testme/following"><span>${p.following}</span> <span>Following</span></a>
     <a href="/testme/verified_followers"><span>${p.followers}</span> <span>Followers</span></a>
+    ${tweets}
   </div>
   <script>
     // 실제 X 처럼 왼쪽 메뉴(내 프로필 링크)를 늦게 그립니다.
     setTimeout(function () { var a = document.createElement('a'); a.setAttribute('data-testid', 'AppTabBar_Profile_Link'); a.href = '/testme'; a.textContent = 'me'; document.body.appendChild(a); }, 1500);
   </script></body></html>`;
+}
+
+function xLikesPage(id) {
+  const likers = (X_MY_POSTS[id] || {}).likers || [];
+  const cells = likers.map((h) =>
+    `<div data-testid="UserCell"><a role="link" href="/${h}">@${h}</a><div data-testid="User-Name"><span>Name ${h}</span></div></div>`
+  ).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+  <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
+  <div data-testid="primaryColumn">${cells}</div>
+  </body></html>`;
+}
+
+function xStatusDetail(id) {
+  const repliers = (X_MY_POSTS[id] || {}).repliers || [];
+  const original = `<article data-testid="tweet"><a href="/testme/status/${id}"><time datetime="2026-01-01T00:00:00Z">1h</time></a>
+    <div data-testid="User-Name"><a href="/testme">testme</a><span>Test Me</span></div></article>`;
+  const replies = repliers.map((h, i) =>
+    `<article data-testid="tweet"><a href="/${h}/status/555${i}"><time datetime="2026-01-01T00:00:00Z">1h</time></a>
+      <div data-testid="User-Name"><a href="/${h}">@${h}</a><span>Name ${h}</span></div></article>`
+  ).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+  <a data-testid="AppTabBar_Profile_Link" href="/testme">me</a>
+  <div data-testid="primaryColumn">${original}${replies}</div>
+  </body></html>`;
 }
 
 function xPage(list, stallAt, stallMs) {
@@ -90,7 +127,11 @@ function threadsPage() {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Threads</title><style>
   #dlg{position:fixed;top:40px;left:40px;width:400px;height:420px;background:#fff;border:1px solid #000}
   #scroll{height:360px;overflow-y:auto} .r{height:60px}</style></head><body>
-  <main><h1>testme</h1><div role="button" id="openFollowers">팔로워 30명</div></main>
+  <main><h1>testme</h1><div role="button" id="openFollowers">팔로워 30명</div>
+    <a href="/@testme/post/tp1">post1</a>
+    <a href="/@testme/post/tp2">post2</a>
+    <a href="/@testme/post/tp3">post3</a>
+  </main>
   <script>
     window.__rowButtonClicks = 0;
     var DATA = { followers: ${JSON.stringify(T_FOLLOWERS)}, following: ${JSON.stringify(T_FOLLOWING)} };
@@ -115,6 +156,78 @@ function threadsPage() {
   </script></body></html>`;
 }
 
+// 유령 팔로워(스레드): 글 3개 → 글 상세의 "활동 보기"(좋아요 다이얼로그) + data-pressable-container 답글.
+// tf000 은 세 글 모두 반응(찐팬 1위=3회), tf001 은 두 글(2회), tf002·tf003 은 한 글씩(1회) — 나머지 26명은 유령.
+const TH_MY_POSTS = {
+  tp1: { likers: ['tf000', 'tf001'], repliers: ['tf002'] },
+  tp2: { likers: ['tf000'], repliers: [] },
+  tp3: { likers: ['tf001'], repliers: ['tf000', 'tf003'] }
+};
+function threadsPostDetail(code) {
+  const data = TH_MY_POSTS[code] || { likers: [], repliers: [] };
+  const replies = data.repliers.map((h) =>
+    `<div data-pressable-container class="r"><a href="/@${h}">${h}</a><time datetime="2026-01-01T00:00:00Z">1h</time></div>`
+  ).join('');
+  const likersHtml = data.likers.map((h) => `<a href="/@${h}">${h}</a>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Threads</title><style>
+  #actdlg{position:fixed;top:40px;left:40px;width:400px;height:300px;background:#fff;border:1px solid #000;overflow-y:auto}
+  </style></head><body>
+  <main>
+    <div data-pressable-container class="orig"><a href="/@testme">testme</a><time datetime="2026-01-01T00:00:00Z">1h</time></div>
+    ${replies}
+    <div role="button" id="viewActivity">활동 보기</div>
+  </main>
+  <script>
+    document.getElementById('viewActivity').onclick = function () {
+      if (document.getElementById('actdlg')) return;
+      var d = document.createElement('div'); d.id = 'actdlg'; d.setAttribute('role', 'dialog');
+      d.innerHTML = '<h2>게시물 활동</h2>' + ${JSON.stringify(likersHtml)};
+      document.body.appendChild(d);
+    };
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { var d = document.getElementById('actdlg'); if (d) d.remove(); }
+    });
+  </script></body></html>`;
+}
+
+// 유령 팔로워(인스타): 글 3개(그리드 링크 → fetch 로 미디어 id → 좋아요/댓글 API).
+// if000 은 두 글에 반응(찐팬 1위=2회), if001·if002·if003·if004 는 한 글씩(1003 은 대댓글 경로도 검증) — 나머지 5명은 유령.
+const IG_FOLLOWERS = mk('if', 10);
+const IG_MEDIA_ID = { CODE1: '1001', CODE2: '1002', CODE3: '1003' };
+const IG_LIKERS = { 1001: ['if000', 'if001'], 1002: ['if000'], 1003: [] };
+const IG_COMMENTS = {
+  1001: [{ user: { username: 'if002' }, pk: '501', child_comment_count: 0 }],
+  1002: [],
+  1003: [{ user: { username: 'if003' }, pk: '502', child_comment_count: 1 }]
+};
+const IG_CHILD_COMMENTS = { '502': ['if004'] };
+
+function igProfile() {
+  return `<!doctype html><html><body><main>
+  <a href="/testme/p/CODE1/">post1</a>
+  <a href="/testme/p/CODE2/">post2</a>
+  <a href="/testme/reel/CODE3/">reel3</a>
+  </main></body></html>`;
+}
+
+function igPostHtml(code) {
+  const id = IG_MEDIA_ID[code] || '0';
+  return `<!doctype html><html><head><meta property="al:ios:url" content="instagram://media?id=${id}"></head><body>post ${code}</body></html>`;
+}
+
+function igLikersJson(id) {
+  const likers = IG_LIKERS[id] || [];
+  return { users: likers.map((u) => ({ username: u, full_name: 'Name ' + u })), user_count: likers.length };
+}
+
+function igCommentsJson(id) {
+  return { comments: IG_COMMENTS[id] || [], has_more_comments: false };
+}
+
+function igChildCommentsJson(pk) {
+  return { child_comments: (IG_CHILD_COMMENTS[pk] || []).map((u) => ({ user: { username: u, full_name: 'Name ' + u } })) };
+}
+
 (async () => {
   const ctx = await chromium.launchPersistentContext('', {
     channel: 'chromium',
@@ -123,16 +236,32 @@ function threadsPage() {
   });
   await ctx.route('https://x.com/**', (route) => {
     const p = new URL(route.request().url()).pathname;
+    let m;
     if (p === '/testme/followers') return route.fulfill({ contentType: HTML, body: xPage(mock.followers, mock.stallAt, mock.stallMs) });
     if (p === '/testme/following') return route.fulfill({ contentType: HTML, body: xPage(mock.following, 0, 0) });
     if (p === '/testme') return route.fulfill({ contentType: HTML, body: xProfile() });
     if (/^\/g\d{3}$/.test(p)) return route.fulfill({ contentType: HTML, body: xOtherProfile(p.slice(1)) });
+    if ((m = /^\/testme\/status\/(\d+)\/likes$/.exec(p))) return route.fulfill({ contentType: HTML, body: xLikesPage(m[1]) });
+    if ((m = /^\/testme\/status\/(\d+)$/.exec(p))) return route.fulfill({ contentType: HTML, body: xStatusDetail(m[1]) });
     return route.fulfill({ contentType: HTML, body: '<html><body>x</body></html>' });
   });
   await ctx.route('https://www.threads.com/**', (route) => {
     const p = new URL(route.request().url()).pathname;
+    let m;
     if (p.indexOf('/api/') === 0) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'no' });
+    if ((m = /^\/@testme\/post\/([A-Za-z0-9_-]+)$/.exec(p))) return route.fulfill({ contentType: HTML, body: threadsPostDetail(m[1]) });
     return route.fulfill({ contentType: HTML, body: threadsPage() });
+  });
+  await ctx.route('https://www.instagram.com/**', (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const JSON_CT = 'application/json; charset=utf-8';
+    let m;
+    if (p === '/testme/') return route.fulfill({ contentType: HTML, body: igProfile() });
+    if ((m = /^\/(?:p|reel)\/([A-Za-z0-9_-]+)\/$/.exec(p))) return route.fulfill({ contentType: HTML, body: igPostHtml(m[1]) });
+    if ((m = /^\/api\/v1\/media\/(\d+)\/likers\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igLikersJson(m[1])) });
+    if ((m = /^\/api\/v1\/media\/(\d+)\/comments\/(\d+)\/child_comments\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igChildCommentsJson(m[2])) });
+    if ((m = /^\/api\/v1\/media\/(\d+)\/comments\/$/.exec(p))) return route.fulfill({ contentType: JSON_CT, body: JSON.stringify(igCommentsJson(m[1])) });
+    return route.fulfill({ contentType: HTML, body: '<html><body>ig</body></html>' });
   });
 
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
@@ -154,6 +283,20 @@ function threadsPage() {
     return out;
   }
   const snapN = (o) => (o.snap ? o.snap.followers.length : 0);
+
+  async function ghostScan(page, platform, me, n, label) {
+    const t0 = Date.now();
+    const out = await ctl.evaluate(async ({ host, platform, me, n }) => {
+      const tabs = await chrome.tabs.query({});
+      const tab = tabs.find((t) => (t.url || '').indexOf(host) !== -1);
+      const res = await new Promise((r) => chrome.runtime.sendMessage({ type: 'startGhost', tabId: tab.id, platform, me, n }, r));
+      const st = await new Promise((r) => chrome.runtime.sendMessage({ type: 'getState' }, r));
+      const d = await chrome.storage.local.get(['ghost:' + platform]);
+      return { res, state: st.state, ghost: d['ghost:' + platform] || null };
+    }, { host: new URL(page.url()).host, platform, me, n });
+    console.log('\n[' + label + '] ' + ((Date.now() - t0) / 1000).toFixed(0) + 's, status=' + out.state.status);
+    return out;
+  }
 
   // ------------------------------------------------------------------ X
   const x = await ctx.newPage();
@@ -230,6 +373,18 @@ function threadsPage() {
   const both = await Promise.all([unfollow('g001'), unfollow('g002')]);
   const oks = both.filter((b) => b.res.ok).length;
   ok('동시 호출은 하나만 통과', oks === 1 && both.some((b) => /처리하는 중/.test(b.res.error || '')), both.map((b) => b.res));
+
+  // ------------------------------------------------------------------ 유령 팔로워 (X: 좋아요 페이지 + 글 상세 답글)
+  const gx = await ghostScan(x, 'x', 'testme', 12, 'X 유령 팔로워 찾기');
+  ok('유령 찾기 완료', gx.state.status === 'done', gx.state);
+  if (gx.ghost) {
+    ok('내 글 3개를 모두 읽음', gx.ghost.posts === 3, gx.ghost.posts);
+    ok('팔로워 40명 중 반응 0회(유령) 36명', gx.ghost.counts.followers === 40 && gx.ghost.counts.ghosts === 36, gx.ghost.counts);
+    ok('찐팬 1위 = f000(3개 글에 반응)', gx.ghost.top[0] && gx.ghost.top[0].u === 'f000' && gx.ghost.top[0].c === 3, gx.ghost.top[0]);
+    ok('반응한 f000·f001 은 유령 목록에 없음', !gx.ghost.ghosts.some((a) => a.u === 'f000' || a.u === 'f001'));
+    ok('반응 없는 f010 은 유령 목록에 있음', gx.ghost.ghosts.some((a) => a.u === 'f010'));
+    ok('내 핸들(testme)은 어디에도 없음', !gx.ghost.ghosts.concat(gx.ghost.top).some((a) => a.u === 'testme'));
+  }
   await x.close();
 
   // ------------------------------------------------------------------ Threads (API 500 → 화면 수집)
@@ -244,6 +399,48 @@ function threadsPage() {
     ok('팔로잉 탭으로 전환됨', r.result.following.every((a) => a.u.indexOf('tg') === 0), r.result.following.slice(0, 3));
   }
   ok('행의 “팔로잉” 버튼은 누르지 않음', (await t.evaluate(() => window.__rowButtonClicks)) === 0);
+
+  // ------------------------------------------------------------------ 유령 팔로워 (스레드: "활동 보기" 다이얼로그 + 답글 컨테이너)
+  const gt = await ghostScan(t, 'threads', 'testme', 12, '스레드 유령 팔로워 찾기');
+  ok('스레드 유령 찾기 완료', gt.state.status === 'done', gt.state);
+  if (gt.ghost) {
+    ok('내 글 3개를 모두 읽음', gt.ghost.posts === 3, gt.ghost.posts);
+    ok('팔로워 30명 중 반응 0회(유령) 26명', gt.ghost.counts.followers === 30 && gt.ghost.counts.ghosts === 26, gt.ghost.counts);
+    ok('찐팬 1위 = tf000(3개 글에 반응)', gt.ghost.top[0] && gt.ghost.top[0].u === 'tf000' && gt.ghost.top[0].c === 3, gt.ghost.top[0]);
+    ok('반응한 tf000·tf001 은 유령 목록에 없음', !gt.ghost.ghosts.some((a) => a.u === 'tf000' || a.u === 'tf001'));
+    ok('반응 없는 tf010 은 유령 목록에 있음', gt.ghost.ghosts.some((a) => a.u === 'tf010'));
+  }
+  ok('활동 보기 다이얼로그를 "조회/인사이트" 버튼 없이 Escape 로 닫음 (좋아요 수집에만 사용)',
+    (await t.evaluate(() => !document.getElementById('actdlg'))) === true);
+  await t.close();
+
+  // ------------------------------------------------------------------ 유령 팔로워 (인스타: fetch 로 미디어 id → 좋아요/댓글 API)
+  // 인스타는 일반 스캔 UI 를 거치지 않고(이 e2e 범위 밖), 완료된 스캔 결과만 바로 심어 둡니다.
+  const ig = await ctx.newPage();
+  await ig.goto('https://www.instagram.com/testme/');
+  await ctl.evaluate(async (followers) => {
+    await chrome.storage.local.set({
+      'result:instagram': {
+        v: 1, platform: 'instagram', me: 'testme', ownerId: 'testme', scannedAt: new Date().toISOString(),
+        counts: { followers: followers.length, following: 0, mutual: 0, notFollowingBack: 0, fans: followers.length },
+        notFollowingBack: [], fans: followers.map((u) => ({ u, n: '' })), mutual: [],
+        lostFollowers: [], unfollowedByMe: [],
+        followers: followers.map((u) => ({ u, n: '' })), following: [],
+        method: { followers: 'api', following: 'api' }, expected: {}, complete: { followers: true, following: true },
+        notes: [], partial: false, suspect: false
+      }
+    });
+  }, IG_FOLLOWERS);
+  const gi = await ghostScan(ig, 'instagram', 'testme', 12, 'IG 유령 팔로워 찾기');
+  ok('IG 유령 찾기 완료', gi.state.status === 'done', gi.state);
+  if (gi.ghost) {
+    ok('IG 글 3개(그리드 2장 + 릴스 1개)를 모두 읽음', gi.ghost.posts === 3, gi.ghost.posts);
+    ok('IG 팔로워 10명 중 유령 5명', gi.ghost.counts.followers === 10 && gi.ghost.counts.ghosts === 5, gi.ghost.counts);
+    ok('IG 찐팬 1위 = if000(2개 글에 반응)', gi.ghost.top[0] && gi.ghost.top[0].u === 'if000' && gi.ghost.top[0].c === 2, gi.ghost.top[0]);
+    ok('IG 대댓글 작성자(if004)도 반응자로 집계되어 유령이 아님', !gi.ghost.ghosts.some((a) => a.u === 'if004'), gi.ghost.ghosts);
+    ok('IG 반응 없는 if009 는 유령 목록에 있음', gi.ghost.ghosts.some((a) => a.u === 'if009'));
+  }
+  await ig.close();
 
   await ctx.close();
   console.log('\n통과 ' + pass + ' · 실패 ' + fail);

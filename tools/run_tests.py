@@ -799,6 +799,30 @@ def test_background():
     ok("결과에는 팔로워/팔로잉 포함", "\"followers\"" in str(result_json))
 
 
+def test_ghost():
+    section("7.5 유령 팔로워 (집계 함수 + chrome.* 모의 오케스트레이션)")
+    ctx = new_ctx()
+    # 워치독(120초)·페이지 이동 대기(최대 35초) 타이머는 즉시 실행하지 않지만,
+    # ensureUrl() 끝의 1200ms "자리 잡기" 지연은 통과시켜야 글 사이 이동이 끝까지 진행됩니다.
+    ctx.eval("setTimeout = function (fn, ms) { if (!ms || ms <= 2000) __timers.push(fn); return 0; };")
+    ctx.eval("var __FILES__ = {};")
+    for rel in ("lib/util.js", "lib/compare.js"):
+        src = open(os.path.join(ROOT, "extension", rel), encoding="utf-8").read()
+        ctx.eval("__FILES__[%s] = %s;" % (json.dumps(rel), json.dumps(src)))
+    ctx.eval("var __BG_STORAGE__ = {};")
+    ctx.eval("var __TAB_URL__ = 'https://www.threads.com/@jack.ai.lab';")
+    eval_file(ctx, "tools/bg_env.js")
+    eval_file(ctx, "extension/background.js")
+    eval_file(ctx, "tools/test-ghost.js")
+    drain(ctx, rounds=8000)
+    lines = out(ctx)
+    failed = [l for l in lines if l.startswith("FAIL") or "FAILURES" in l or "ASYNC ERROR" in l]
+    ok("유령 팔로워 집계·오케스트레이션", not failed, " / ".join(failed[:6]))
+    for l in lines:
+        if not l.startswith("ok "):
+            print("     " + l)
+
+
 def test_popup_detection():
     section("8. 팝업 핸들 자동 감지 (홈 화면 폴백 / 미지원 페이지)")
     ctx = popup_ctx(
@@ -1007,6 +1031,7 @@ def main():
     test_warnings_and_snapshot_scope()
     test_popup()
     test_background()
+    test_ghost()
     test_popup_detection()
     test_html_css()
     print("\n" + "=" * 60)

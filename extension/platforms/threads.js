@@ -222,8 +222,148 @@
         settleRounds: 5
       });
       return { accounts: accounts, complete: !!container && !res.hitMax, rounds: res.rounds, hidden: res.hidden };
+    },
+
+    /** 유령 팔로워 1단계: 내 프로필 글 목록에서 최근 n개 글의 코드를 모읍니다. */
+    ghostListPosts: async function (n, ctx) {
+      var D = root.SURDOM;
+      var me = String(ctx.me || '').toLowerCase();
+      await closeStrayDialog(D);
+      var codes = [];
+      var postSel = 'a[href^="/@' + cssEscape(me) + '/post/"]';
+      // ponytail: 바로 다음이 await 문이라 함수 표현식으로 둡니다 (quickjs 구문 검사 버그 회피).
+      var collect = function () {
+        var out = [];
+        var links = document.querySelectorAll(postSel);
+        for (var i = 0; i < links.length; i++) {
+          var m = /^\/@[A-Za-z0-9._]+\/post\/([A-Za-z0-9_-]+)/.exec(links[i].getAttribute('href') || '');
+          if (m) out.push({ u: m[1] });
+        }
+        return out;
+      };
+      await D.scrollToEnd({
+        root: D.pickScrollContainer(['main']),
+        collect: collect,
+        onBatch: function (added) {
+          for (var i = 0; i < added.length && codes.length < n; i++) codes.push(added[i].u);
+          ctx.progress('ghost-list', codes.length, 'dom');
+        },
+        shouldStop: function () { return ctx.shouldStop() || codes.length >= n; },
+        maxRounds: 200,
+        settleRounds: 3
+      });
+      if (codes.length === 0) {
+        throw new Error('최근 글을 찾지 못했습니다. 프로필에 올린 글이 있는지 확인해 주세요.');
+      }
+      return { codes: codes };
+    },
+
+    /**
+     * 유령 팔로워 2단계: 글 상세 페이지 하나의 반응자(좋아요 + 답글 작성자).
+     * "활동 보기" → 다이얼로그로 좋아요, data-pressable-container(time 있는 것만) 로 답글을 봅니다.
+     */
+    ghostPostReactions: async function (code, ctx) {
+      var D = root.SURDOM;
+      var me = String(ctx.me || '').toLowerCase();
+      var notes = [];
+      var reactors = Object.create(null);
+
+      await closeStrayDialog(D);
+
+      // 1) 답글 — 첫 컨테이너(원글)와 내 핸들은 제외, time 요소가 있는 컨테이너만(추천 카드는 time 없음)
+      var containers = document.querySelectorAll('div[data-pressable-container]');
+      var sawOriginal = false;
+      for (var i = 0; i < containers.length; i++) {
+        if (!containers[i].querySelector('time')) continue;
+        var link = containers[i].querySelector('a[href^="/@"]');
+        if (!link) continue;
+        var m = /^\/@([A-Za-z0-9._]+)/.exec(link.getAttribute('href') || '');
+        if (!m) continue;
+        if (!sawOriginal) { sawOriginal = true; continue; }
+        var handle = m[1].toLowerCase();
+        if (handle === me || reactors[handle]) continue;
+        reactors[handle] = D.normText(link.textContent || '');
+      }
+      if (!sawOriginal) notes.push('글 ' + code + ': 답글 영역을 찾지 못했습니다(일부 답글만 세었을 수 있습니다).');
+
+      // 2) 좋아요 — "활동 보기"(View activity) 버튼 → 다이얼로그
+      var btn = findActivityButton(D);
+      if (!btn) {
+        notes.push('글 ' + code + ': "활동 보기" 버튼을 찾지 못해 좋아요는 세지 못했습니다.');
+      } else {
+        try {
+          btn.click();
+          var dialog = await D.waitFor(function () {
+            var ds = document.querySelectorAll('[role="dialog"]');
+            for (var d = ds.length - 1; d >= 0; d--) if (ds[d].querySelector('a[href^="/@"]')) return ds[d];
+            return null;
+          }, 6000, 200);
+          if (!dialog) {
+            notes.push('글 ' + code + ': 좋아요 창(게시물 활동)이 열리지 않았습니다.');
+          } else {
+            await root.SURUtil.sleep(400 + Math.random() * 300);
+            var scrollBox = D.pickScrollContainer(['[role="dialog"] div']) || dialog;
+            await D.scrollToEnd({
+              root: scrollBox,
+              collect: function () {
+                var out = [];
+                var links = dialog.querySelectorAll('a[href^="/@"]');
+                for (var j = 0; j < links.length; j++) {
+                  var hm = /^\/@([A-Za-z0-9._]+)/.exec(links[j].getAttribute('href') || '');
+                  if (!hm) continue;
+                  out.push({ u: hm[1].toLowerCase(), n: D.normText(links[j].textContent || '') });
+                }
+                return out;
+              },
+              onBatch: function (added) {
+                for (var k = 0; k < added.length; k++) {
+                  if (added[k].u === me) continue;
+                  if (!reactors[added[k].u]) reactors[added[k].u] = added[k].n;
+                }
+              },
+              shouldStop: ctx.shouldStop,
+              maxRounds: 100,
+              settleRounds: 3,
+              minIdleMs: 2000
+            });
+            await closeStrayDialog(D);
+          }
+        } catch (e) {
+          notes.push('글 ' + code + ': 좋아요 수집 실패 (' + (e && e.message ? e.message : e) + ')');
+        }
+      }
+
+      var accounts = Object.keys(reactors).map(function (h) { return { u: h, n: reactors[h] || '' }; });
+      return { accounts: accounts, notes: notes };
     }
   };
+
+  /** 열려 있는 다이얼로그가 있으면 Escape 로 닫습니다(버튼을 누르지 않습니다). */
+  async function closeStrayDialog(D) {
+    if (!document.querySelector('[role="dialog"]')) return;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    await D.waitFor(function () { return document.querySelector('[role="dialog"]') ? null : true; }, 2000, 150);
+  }
+
+  /** "활동 보기"(View activity) — 글자 또는 svg title 로 찾습니다. 조회/인사이트 등 다른 버튼은 누르지 않습니다. */
+  function findActivityButton(D) {
+    var WORDS = ['활동 보기', 'view activity'];
+    var nodes = document.querySelectorAll('[role="button"], button');
+    for (var x = 0; x < nodes.length; x++) {
+      var el = nodes[x];
+      var label = ((el.getAttribute('aria-label') || '') + ' ' + D.normText(el.textContent || '')).toLowerCase();
+      var titleEl = el.querySelector('svg title');
+      if (titleEl) label += ' ' + String(titleEl.textContent || '').toLowerCase();
+      for (var y = 0; y < WORDS.length; y++) if (label.indexOf(WORDS[y]) !== -1) return el;
+    }
+    return null;
+  }
+
+  /** CSS 선택자 문자열에 핸들을 넣기 전에 특수문자를 안전하게 처리합니다. */
+  function cssEscape(s) {
+    if (root.CSS && typeof root.CSS.escape === 'function') return root.CSS.escape(s);
+    return String(s).replace(/["\\]/g, '\\$&');
+  }
 
   /**
    * 모달 상단의 탭(팔로워/팔로잉)을 찾습니다.

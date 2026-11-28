@@ -90,6 +90,26 @@
       </div>
 
       <div class="report-note" id="reportNote" hidden></div>
+
+      <div class="ghost-panel" id="ghostPanel">
+        <button id="ghostBtn" class="btn subtle ghost-btn">유령 팔로워 찾기 (최근 12개 글)</button>
+
+        <div class="progress-wrap" id="ghostProgressWrap" hidden>
+          <div class="progress-bar indeterminate"><i id="ghostProgressBar"></i></div>
+          <p class="progress-text" id="ghostProgressText">준비하는 중…</p>
+          <button id="ghostStopBtn" class="btn ghost small">중단</button>
+        </div>
+
+        <div class="ghost-result" id="ghostResult" hidden>
+          <p class="ghost-summary" id="ghostSummary"></p>
+          <div class="ghost-tabs">
+            <button class="gtab active" data-gtab="ghosts" id="gtabGhosts">유령</button>
+            <button class="gtab" data-gtab="top" id="gtabTop">찐팬 TOP10</button>
+          </div>
+          <div class="list" id="ghostList" role="list"></div>
+          <p class="ghost-note">⚠ 인스타그램은 일부 계정이 좋아요 목록에서 자신을 숨길 수 있어, 실제보다 유령이 조금 더 많게 보일 수 있습니다.</p>
+        </div>
+      </div>
     </section>
 
     <footer class="bottom">

@@ -48,7 +48,8 @@
 
   (async function main() {
     try {
-      await runCollect();
+      if (/^ghost-/.test(CFG.kind || '')) await runGhostCollect();
+      else await runCollect();
     } finally {
       clearInterval(heartbeat);
     }
@@ -183,6 +184,62 @@
         message: (e && e.message) ? e.message : String(e),
         notes: notes
       });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 유령 팔로워 — kind: 'ghost-ig' | 'ghost-list' | 'ghost-post'
+  // ---------------------------------------------------------------------------
+  async function runGhostCollect() {
+    var platformId = CFG.platform;
+    var platform = (root.__SUR_PLATFORMS__ || {})[platformId];
+    var kind = CFG.kind || '';
+    if (!platform) {
+      post('error', { kind: kind, message: '플랫폼 모듈(' + platformId + ')을 불러오지 못했습니다.' });
+      return;
+    }
+    if (!U || !D) {
+      post('error', { kind: kind, message: '수집기 초기화에 실패했습니다. 페이지를 새로고침 후 다시 시도해 주세요.' });
+      return;
+    }
+
+    var ctx = {
+      me: CFG.me || '',
+      postPage: CFG.postPage || '',
+      shouldStop: shouldStop,
+      progress: progress,
+      fetchJson: U.fetchJson,
+      readCookie: U.readCookie,
+      delay: function () { return U.safeDelay(CFG.delayMin || 800, CFG.delayMax || 1500); },
+      log: function (msg) { post('note', { message: msg }); }
+    };
+
+    try {
+      if (kind === 'ghost-ig') {
+        if (typeof platform.ghostCollect !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
+        var res = await platform.ghostCollect(CFG.n || 12, ctx);
+        post('done', { kind: kind, posts: res.posts, accounts: res.accounts, notes: res.notes || [] });
+        return;
+      }
+      if (kind === 'ghost-list') {
+        if (typeof platform.ghostListPosts !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
+        var listResult = await platform.ghostListPosts(CFG.n || 12, ctx);
+        post('done', { kind: kind, codes: listResult.codes, notes: listResult.notes || [] });
+        return;
+      }
+      if (kind === 'ghost-post') {
+        if (typeof platform.ghostPostReactions !== 'function') throw new Error('이 플랫폼은 유령 팔로워 찾기를 지원하지 않습니다.');
+        var postResult = await platform.ghostPostReactions(CFG.postCode, ctx);
+        post('done', { kind: kind, accounts: postResult.accounts, notes: postResult.notes || [] });
+        return;
+      }
+      post('error', { kind: kind, message: '알 수 없는 수집 종류입니다 (' + kind + ')' });
+    } catch (e) {
+      if (e && e.message === 'STOPPED') {
+        post('stopped', { kind: kind, message: '사용자가 중단했습니다.' });
+        return;
+      }
+      post('error', { kind: kind, message: (e && e.message) ? e.message : String(e) });
     }
   }
 })(typeof self !== 'undefined' ? self : this);
