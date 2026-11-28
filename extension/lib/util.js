@@ -268,9 +268,15 @@
    * 로그인 계정과 입력 핸들이 다르면, 또는 로그인 계정을 확인조차 못 했으면(H2: fail-closed)
    * fatal 오류(DOM 폴백 없이 중단)를 던집니다.
    */
-  async function assertLoginMatches(origin, uid, headers, me) {
+  /**
+   * opts.verified: 스캔 시작 단계(프로필 탐침)에서 이미 로그인 계정을 확인했는지.
+   * opts.ownerId: 그때 기록한 로그인 식별값. 지금 쿠키(uid)와 같을 때만 앞선 확인을 믿습니다.
+   * (실계정 11-29: users/{uid}/info 가 인스타 429·스레드 404 로 실패해 정상 계정이 막힘)
+   */
+  async function assertLoginMatches(origin, uid, headers, me, opts) {
     var actual = await loggedInHandle(origin, uid, headers);
     var want = String(me || '').replace(/^@+/, '').toLowerCase();
+    if (!actual && opts && opts.verified && opts.ownerId && String(opts.ownerId) === String(uid)) return;
     if (!actual) {
       var err1 = new Error('로그인 계정을 확인하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.');
       err1.fatal = true;

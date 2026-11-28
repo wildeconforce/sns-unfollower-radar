@@ -240,6 +240,8 @@ async function injectCollector(s, kind, extra) {
     me: s.me,
     runId: s.runId,
     expected: (s.expected && s.expected[kind]) || null,
+    loginVerified: !!(s.expected && s.expected.verified),
+    ownerId: s.ownerId || '',
     delayMin: Math.max(300, Number(settings.delayMin) || 800),
     delayMax: Math.max(400, Number(settings.delayMax) || 1500)
   }, extra || {});

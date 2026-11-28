@@ -129,7 +129,7 @@
         throw err;
       }
       await root.SURUtil.assertLoginMatches('https://www.instagram.com', uid,
-        { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf }, ctx.me);
+        { 'x-ig-app-id': APP_ID, 'x-csrftoken': csrf }, ctx.me, { verified: ctx.loginVerified, ownerId: ctx.ownerId });
       var accounts = [];
       var maxId = null;
       var pages = 0;

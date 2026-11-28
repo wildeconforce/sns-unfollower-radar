@@ -176,7 +176,7 @@
       if (!uid) throw new Error('로그인 세션(ds_user_id)을 찾지 못했습니다.');
       var csrf = ctx.readCookie('csrftoken') || '';
       await root.SURUtil.assertLoginMatches('https://www.threads.com', uid,
-        { 'x-ig-app-id': '238260118697367', 'x-csrftoken': csrf }, ctx.me);
+        { 'x-ig-app-id': '238260118697367', 'x-csrftoken': csrf }, ctx.me, { verified: ctx.loginVerified, ownerId: ctx.ownerId });
       // 이 API 는 요청마다 순서를 다시 섞어(follow_ranking_token) 페이지끼리 겹치고 그만큼 빠집니다.
       // 한 바퀴 돈 뒤 프로필 숫자에 못 미치면 몇 바퀴 더 돌아 합칩니다.
       var accounts = [];

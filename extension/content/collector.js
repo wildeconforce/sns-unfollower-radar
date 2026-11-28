@@ -80,6 +80,8 @@
 
     var ctx = {
       me: CFG.me || '',
+      loginVerified: CFG.loginVerified === true,
+      ownerId: typeof CFG.ownerId === 'string' ? CFG.ownerId : '',
       platform: platformId,
       shouldStop: shouldStop,
       progress: progress,
@@ -205,6 +207,8 @@
 
     var ctx = {
       me: CFG.me || '',
+      loginVerified: CFG.loginVerified === true,
+      ownerId: typeof CFG.ownerId === 'string' ? CFG.ownerId : '',
       postPage: CFG.postPage || '',
       shouldStop: shouldStop,
       progress: progress,
