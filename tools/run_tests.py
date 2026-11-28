@@ -381,6 +381,7 @@ def test_app():
     ok("로드 시 JS 오류 없음 (데모 전)", not errors, str(errors[:2]))
     ok("광고 단위 3개 연결", q(ctx, "Array.prototype.map.call(document.querySelectorAll('.ad-slot'), function (s) { var i = s.querySelector('ins'); return i ? i.getAttribute('data-ad-slot') : ''; }).join(',')") == "8149065590,1755368436,2932718733")
     ok("응원 버튼: 링크 설정 시 표시", q(ctx, "document.getElementById('supportBox').hidden") is False)
+    ok("웹스토어 버튼: 공개 전에는 숨김", q(ctx, "document.getElementById('storeLink').hidden") is True)
     ok("결과 영역 초기 숨김", q(ctx, "document.getElementById('results').hidden") is True)
 
     q(ctx, "document.getElementById('demoBtn').click()")

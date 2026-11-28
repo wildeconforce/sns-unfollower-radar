@@ -46,6 +46,14 @@ const COUPANG_CONFIG = {
      (토스 아이디는 2026-08 종료. toss.me 형식이 오면 끝에 /1000 을 붙입니다)
    - qrImage: 같은 링크로 만든 QR 그림(프로필 사진·이름 없음). PC 에서는 폰으로 찍어 보냅니다.
    -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+   크롬 웹스토어 설치 링크 — 심사 통과(공개) 뒤에 url 을 채웁니다. 비어 있으면 기존 안내 링크 그대로.
+   항목 ID: bpkelhmppbgoiknelbikejafdjilfkag
+   -------------------------------------------------------------------------- */
+const STORE_CONFIG = {
+  url: ''           // ← 공개 후: 'https://chromewebstore.google.com/detail/bpkelhmppbgoiknelbikejafdjilfkag'
+};
+
 const SUPPORT_CONFIG = {
   url: 'https://qr.kakaopay.com/2810060111640922510052211f405900',
   qrImage: '/unfollower-report/support-qr.png',
@@ -736,11 +744,31 @@ const SUPPORT_CONFIG = {
     }
   }
 
+  /* ---------------------------------------------------------------- store */
+  /** 웹스토어 주소만 허용합니다. 설정되면 상단 안내 링크와 사용법 버튼을 설치 링크로 바꿉니다. */
+  function renderStore() {
+    const url = safeHttpsUrl(STORE_CONFIG.url);
+    if (!/^https:\/\/chromewebstore\.google\.com\/detail\//.test(url)) return;
+    const hero = $('heroStoreLink');
+    if (hero) {
+      hero.href = url;
+      hero.target = '_blank';
+      hero.rel = 'noopener noreferrer';
+      hero.textContent = '크롬 웹스토어에서 무료 설치 →';
+    }
+    const btn = $('storeLink');
+    if (btn) {
+      btn.href = url;
+      btn.hidden = false;
+    }
+  }
+
   /* ---------------------------------------------------------------- boot */
   function boot() {
     initAds();
     renderCoupang();
     renderSupport();
+    renderStore();
     $('year').textContent = String(new Date().getFullYear());
 
     // 확장프로그램이 넘긴 결과 (#report=...)
