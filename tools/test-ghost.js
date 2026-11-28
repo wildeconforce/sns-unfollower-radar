@@ -81,6 +81,9 @@
   eq('부분 스캔: 거절', lastResponse().ok, false);
   truthy('부분 스캔: "끝까지 완료되지" 안내', /끝까지 완료되지/.test(lastResponse().error || ''), lastResponse());
 
+  // 로그인 계정 확인(assertSameLogin): 스캔 때 ownerId 와 같은 계정으로 응답
+  __bgLog.funcResult = function () { return 'owner1'; };
+
   // 2-3) n 범위 clamp (6~30)
   var followersT = [{ u: 'f1' }, { u: 'f2' }, { u: 'f3' }, { u: 'f4' }];
   await setStorage({ 'result:threads': { me: 'jack.ai.lab', ownerId: 'owner1', partial: false, complete: { followers: true }, followers: followersT } });
@@ -140,6 +143,14 @@
   await tick(20);
   eq('중단 상태', lastState().status, 'stopped');
   eq('중단 시 유령 결과 갱신 없음', JSON.stringify(__bgLog.storage['ghost:threads']), before);
+
+  // 2-7) 스캔 때와 다른 계정으로 로그인돼 있으면 거절
+  __bgLog.funcResult = function () { return 'someone_else'; };
+  __bgLog.onMessage({ type: 'startGhost', tabId: 42, platform: 'threads', me: 'jack.ai.lab', n: 6 }, {}, function (res) { __bgLog.responses.push(res); });
+  await tick(20);
+  eq('다른 계정 로그인 → 오류', lastState().status, 'error');
+  truthy('다른 계정 안내 문구', /로그인된 계정이 다르/.test(lastState().error || ''), lastState());
+  __bgLog.funcResult = function () { return 'owner1'; };
 
   console.log(fails === 0 ? 'ALL GHOST TESTS PASSED' : fails + ' FAILURES');
 })().catch(function (e) { console.log('ASYNC ERROR: ' + (e && e.message ? e.message : e)); });

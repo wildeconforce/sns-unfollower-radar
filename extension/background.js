@@ -463,6 +463,30 @@ async function collectGhostPosts(s, codes, engaged) {
   }
 }
 
+/** 지금 로그인 계정이 스캔 때 기록한 ownerId 와 같은지 확인합니다. 다르거나 확인할 수 없으면 오류. */
+async function assertSameLogin(s, platform, ownerId) {
+  await chrome.scripting.executeScript({ target: { tabId: s.tabId }, world: 'MAIN', files: ['lib/util.js', 'platforms/' + platform + '.js', 'content/dom.js'] });
+  const out = await chrome.scripting.executeScript({
+    target: { tabId: s.tabId },
+    world: 'MAIN',
+    func: async (p) => {
+      const P = (window.__SUR_PLATFORMS__ || {})[p];
+      if (!P || typeof P.loginId !== 'function') return '';
+      for (let i = 0; i < 20; i++) {
+        const id = String(P.loginId() || '');
+        if (id) return id;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      return '';
+    },
+    args: [platform]
+  });
+  const cur = (out && out[0] && out[0].result) || '';
+  if (!ownerId || !cur || String(cur).toLowerCase() !== String(ownerId).toLowerCase()) {
+    throw new Error('스캔할 때와 지금 로그인된 계정이 다르거나 확인할 수 없습니다. 다시 스캔한 뒤 시도해 주세요.');
+  }
+}
+
 async function runGhost(tabId, platform, me, n) {
   if (session && session.status === 'running') throw new Error('이미 스캔 또는 유령 팔로워 찾기가 진행 중입니다. 먼저 중단해 주세요.');
   if (SCAN_PLATFORMS.indexOf(platform) === -1) throw new Error('지원하지 않는 플랫폼입니다.');
@@ -489,9 +513,6 @@ async function runGhost(tabId, platform, me, n) {
     phase: 'starting',
     notes: [],
     message: '유령 팔로워를 찾는 중…',
-    // ponytail: 이번 ghost 실행에서는 로그인 계정을 다시 확인하지 않고, 직전 완전 스캔 때 확인된
-    // ownerId 를 그대로 가져다 씁니다(읽기 전용이라 unfollow 만큼 위험하지 않다고 판단).
-    // 업그레이드 지점: 정식 스캔처럼 platform.loginId()/profileInfo() 로 다시 대조.
     ownerId: scan.ownerId || '',
     ghost: { postsTarget: postsN, postsRead: 0, postsTotal: 0 },
     startedAt: new Date().toISOString()
@@ -500,6 +521,10 @@ async function runGhost(tabId, platform, me, n) {
   broadcast();
 
   try {
+    // 스캔할 때와 같은 계정으로 로그인돼 있어야 합니다. (다른 계정의 글을 읽지 않도록, 확인 안 되면 중단)
+    await ensureUrl(session, U.profileUrl(platform, me));
+    await assertSameLogin(session, platform, scan.ownerId || '');
+
     const engaged = Object.create(null);
     let postsRead = 0;
 

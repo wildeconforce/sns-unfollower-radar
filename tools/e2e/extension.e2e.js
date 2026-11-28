@@ -234,6 +234,11 @@ function igChildCommentsJson(pk) {
     headless: true,
     args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT]
   });
+  // 인스타·스레드 목 페이지의 로그인 계정 식별값(실제 사이트의 ds_user_id 쿠키 대신)
+  await ctx.addCookies([
+    { name: 'ds_user_id', value: '424242', domain: '.threads.com', path: '/' },
+    { name: 'ds_user_id', value: '424242', domain: '.instagram.com', path: '/' }
+  ]);
   await ctx.route('https://x.com/**', (route) => {
     const p = new URL(route.request().url()).pathname;
     let m;
@@ -421,7 +426,7 @@ function igChildCommentsJson(pk) {
   await ctl.evaluate(async (followers) => {
     await chrome.storage.local.set({
       'result:instagram': {
-        v: 1, platform: 'instagram', me: 'testme', ownerId: 'testme', scannedAt: new Date().toISOString(),
+        v: 1, platform: 'instagram', me: 'testme', ownerId: '424242', scannedAt: new Date().toISOString(),
         counts: { followers: followers.length, following: 0, mutual: 0, notFollowingBack: 0, fans: followers.length },
         notFollowingBack: [], fans: followers.map((u) => ({ u, n: '' })), mutual: [],
         lostFollowers: [], unfollowedByMe: [],

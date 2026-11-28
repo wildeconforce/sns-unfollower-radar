@@ -40,6 +40,8 @@
     scripting: {
       executeScript: function (params) {
         log.injected.push(params);
+        // 함수 주입의 반환값을 테스트가 정할 수 있게 합니다(예: 로그인 계정 확인).
+        if (params && params.func && typeof log.funcResult === 'function') return Promise.resolve([{ result: log.funcResult(params) }]);
         return Promise.resolve([{ result: true }]);
       }
     },
