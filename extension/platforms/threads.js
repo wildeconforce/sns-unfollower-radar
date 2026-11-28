@@ -242,7 +242,8 @@
         return out;
       };
       await D.scrollToEnd({
-        root: D.pickScrollContainer(['main']),
+        // 스레드 프로필은 페이지 전체가 스크롤됩니다(안쪽 상자를 고르면 첫 2~3개에서 멈춤, 11-29 실계정).
+        root: document.scrollingElement || document.documentElement,
         collect: collect,
         onBatch: function (added) {
           for (var i = 0; i < added.length && codes.length < n; i++) codes.push(added[i].u);
