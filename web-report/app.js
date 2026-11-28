@@ -42,11 +42,13 @@ const COUPANG_CONFIG = {
 
 /* --------------------------------------------------------------------------
    1,000원 응원 버튼 (딱 1,000원 고정)
-   - url: 토스 송금 링크(https://toss.me/아이디). 비어 있으면 버튼을 숨깁니다.
-   - toss.me 링크면 주소 끝에 /1000 을 붙여 금액을 1,000원으로 채워 엽니다.
+   - url: 카카오페이 QR 송금 링크(금액 1,000원으로 만든 QR). 비어 있으면 버튼을 숨깁니다.
+     (토스 아이디는 2026-08 종료. toss.me 형식이 오면 끝에 /1000 을 붙입니다)
+   - qrImage: 같은 링크로 만든 QR 그림(프로필 사진·이름 없음). PC 에서는 폰으로 찍어 보냅니다.
    -------------------------------------------------------------------------- */
 const SUPPORT_CONFIG = {
-  url: '',          // ← 예: 'https://toss.me/아이디'
+  url: 'https://qr.kakaopay.com/2810060111640922510052211f405900',
+  qrImage: '/unfollower-report/support-qr.png',
   amount: 1000
 };
 
@@ -727,6 +729,11 @@ const SUPPORT_CONFIG = {
     const a = $('supportLink');
     a.href = url;
     a.textContent = '☕ ' + SUPPORT_CONFIG.amount.toLocaleString('ko-KR') + '원으로 응원하기';
+    const qr = $('supportQr');
+    if (qr && SUPPORT_CONFIG.qrImage) {
+      qr.src = SUPPORT_CONFIG.qrImage;
+      qr.hidden = false;
+    }
   }
 
   /* ---------------------------------------------------------------- boot */

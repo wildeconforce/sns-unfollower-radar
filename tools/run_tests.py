@@ -381,7 +381,7 @@ def test_app():
     ok("로드 시 JS 오류 없음 (데모 전)", not errors, str(errors[:2]))
     ok("광고 단위 미설정 → 자리 숨김", q(ctx, "document.body.classList.contains('ads-preview')") is False and
        q(ctx, "Array.prototype.every.call(document.querySelectorAll('.ad-slot'), function (s) { return s.hidden; })") is True)
-    ok("응원 버튼: 링크 설정 전에는 숨김", q(ctx, "document.getElementById('supportBox').hidden") is True)
+    ok("응원 버튼: 링크 설정 시 표시", q(ctx, "document.getElementById('supportBox').hidden") is False)
     ok("결과 영역 초기 숨김", q(ctx, "document.getElementById('results').hidden") is True)
 
     q(ctx, "document.getElementById('demoBtn').click()")
