@@ -41,6 +41,8 @@ const IG_ZIP = {
   const browser = await chromium.launch();
   const ctx = await browser.newContext();
   const errors = [];
+  // 실제 구글 광고·분석 스크립트는 받지 않습니다(테스트 주소에서는 오류를 냄). 태그가 붙는지만 봅니다.
+  await ctx.route(/googlesyndication|googletagmanager/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
   await ctx.route('https://report.test/**', (route) => {
     let p = new URL(route.request().url()).pathname.replace(/^\/unfollower-report/, '');
     if (p === '' || p === '/') p = '/index.html';
@@ -89,9 +91,11 @@ const IG_ZIP = {
   ok('안내 문구', (await text(p, 'dzStatus')).indexOf('주소창의 결과 데이터는 지웠습니다') !== -1);
   const thirdParty = (pg) => pg.evaluate(() => document.querySelectorAll('script[src*="googlesyndication"], script[src*="googletagmanager"]').length);
   ok('확장 결과를 볼 때는 광고·분석 스크립트를 안 불러옴', (await thirdParty(p)) === 0, await thirdParty(p));
+  ok('확장 결과 화면에서는 광고 자리도 숨김', await p.evaluate(() => Array.prototype.every.call(document.querySelectorAll('.ad-slot'), (s) => s.hidden)));
   await p.close();
   p = await open('');
   ok('일반 방문에는 광고·분석 스크립트를 불러옴', (await thirdParty(p)) >= 2, await thirdParty(p));
+  ok('일반 방문에는 광고 자리 3곳 표시', await p.evaluate(() => Array.prototype.filter.call(document.querySelectorAll('.ad-slot'), (s) => !s.hidden && s.querySelector('ins[data-ad-slot]')).length) === 3);
   await p.close();
 
   console.log('\n[3] 악성 #report 링크');

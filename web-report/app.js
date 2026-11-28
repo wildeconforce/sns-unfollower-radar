@@ -13,9 +13,9 @@
 const ADS_CONFIG = {
   client: 'ca-pub-1141066737443335',      // wildeconforce.com 게시자 ID (자동 광고는 index.html 에서 로드)
   slots: {
-    top: 'YOUR_SLOT_ID_TOP',              // ← 상단 반응형 배너
-    infeed: 'YOUR_SLOT_ID_INFEED',        // ← 결과 중간 인피드
-    side: 'YOUR_SLOT_ID_SIDE'             // ← 우측(PC) / 하단(모바일)
+    top: '8149065590',                    // 상단 반응형 배너
+    infeed: '1755368436',                 // 결과 중간 인피드 (레이아웃 키는 index.html)
+    side: '2932718733'                    // 우측(PC) / 하단(모바일) 반응형
   }
 };
 

@@ -92,6 +92,7 @@ code { background: var(--bg-soft-2); padding: .12em .4em; border-radius: 6px; fo
   padding: 12px;
 }
 .ad-slot[hidden], .ad-top[hidden], .ad-infeed[hidden] { display: none; }
+.ad-slot ins.adsbygoogle { width: 100%; }
 .ads-preview .ad-slot .ad-ph { display: flex; }
 .ads-preview .ad-slot ins { display: none; }
 .ad-top { margin-top: 18px; }
